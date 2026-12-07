@@ -147,7 +147,7 @@ export interface ContractDiffReport {
 export type AuditStatus = "idle" | "hashing" | "analyzing" | "done";
 
 export interface AnalyzeRequestPayload {
-  signerRole: SignerRole;
+  signerRole?: SignerRole;
   preset: ContractPreset;
   contractText?: string;
   pdfBase64?: string;

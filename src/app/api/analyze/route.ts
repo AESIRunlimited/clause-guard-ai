@@ -51,7 +51,8 @@ export async function POST(request: Request): Promise<NextResponse> {
     });
   }
 
-  const signerRole = body?.signerRole;
+  const signerRole =
+    body?.signerRole === undefined ? "vendor_consultant" : body.signerRole;
   if (typeof signerRole !== "string" || !SIGNER_ROLES.includes(signerRole)) {
     return errorResponse(400, {
       error: {
