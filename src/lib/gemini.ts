@@ -1,4 +1,4 @@
-import { GoogleGenAI, Type, type Schema, type Part } from "@google/genai";
+import { GoogleGenAI, Type, type Part, type Schema } from "@google/genai";
 import {
   CLAUSE_CATEGORIES,
   VERDICTS,
@@ -7,6 +7,7 @@ import {
   type ContractAuditReport,
   type ContractDiffReport,
   type ContractPreset,
+  type ClauseRevision,
   type RevisionStatus,
   type Severity,
   type SignerRole,
@@ -46,83 +47,124 @@ export class GeminiError extends Error {
   }
 }
 
-const SEVERITIES: Severity[] = ["high", "moderate", "safe"];
+const VALID_ROLES: SignerRole[] = [
+  "vendor_consultant",
+  "client_buyer",
+  "tenant",
+  "general",
+];
 
-const PRESET_FOCUS_RULES: Record<ContractPreset, string> = {
-  general:
-    "- General Contract lens: run a balanced audit across liability, IP, termination, payment, and dispute resolution. Flag anything materially one-sided against the non-drafting party.",
-  freelancer_msa:
-    "- Freelancer / Contractor MSA lens: scrutinize work-for-hire IP overreach (claims on pre-existing tools, code, libraries, and portfolios), missing kill-fee provisions, Net-60 or slower payment terms, unlimited revision loops, and broad or indefinite non-compete / non-solicit clauses.",
-  lease:
-    "- Residential / Commercial Lease lens: scrutinize automatic renewal notice windows that are easy to miss, non-refundable or disguised deposit fees, unilateral landlord entry rights, maintenance cost pass-throughs, and joint-and-several liability wording.",
-  saas_vendor:
-    "- SaaS / Vendor Agreement lens: scrutinize auto-renewal notice deadlines 60-90 days prior, unilateral price increases on renewal, customer data ownership and AI-training rights, and uptime SLA exclusions or cure-period loopholes.",
-  merchant_processing:
-    "- Merchant Processing Agreement lens: scrutinize 3-year (or longer) auto-renewing terms, liquidated damages and early termination fees (ETFs), tiered-pricing rate-hike clauses, and personal guarantees signed by owners.",
-};
+const VALID_PRESETS: ContractPreset[] = [
+  "general",
+  "freelancer_msa",
+  "lease",
+  "saas_vendor",
+  "merchant_processing",
+];
 
-export function getRolePerspectiveInstruction(role: SignerRole): string {
+export function normalizeSignerRole(role?: string): SignerRole {
+  if (role && (VALID_ROLES as string[]).includes(role)) {
+    return role as SignerRole;
+  }
+  return "vendor_consultant";
+}
+
+export function normalizeContractPreset(preset?: string): ContractPreset {
+  if (preset && (VALID_PRESETS as string[]).includes(preset)) {
+    return preset as ContractPreset;
+  }
+  return "general";
+}
+
+function getGeminiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    throw new GeminiError(
+      "MISSING_API_KEY",
+      "GEMINI_API_KEY is not configured on the server. Add it to .env.local and restart the dev server.",
+      500,
+      undefined,
+      "https://aistudio.google.com/apikey"
+    );
+  }
+  return new GoogleGenAI({ apiKey });
+}
+
+function getRolePerspectivePrompt(role: SignerRole): string {
   switch (role) {
     case "vendor_consultant":
       return `
-ACTIVE SIGNER ROLE: VENDOR / CONSULTANT / SERVICE PROVIDER.
-Evaluate every clause from the perspective of the party delivering services, software, or goods:
-- HIGH RISK for this role: Forced assignment or forfeiture of pre-existing Background IP/tools/libraries, uncapped liability or broad one-sided indemnification, Net-60/90+ payment terms or heavy retention holdbacks, unilateral termination for convenience with zero payment for work-in-progress or sunk costs, and sweeping post-termination non-competes.
-- LIABILITY CAP DIRECTION: A mutual limitation of liability tied to fees paid (e.g., 12 months of fees) generally protects a Vendor/Consultant; do NOT treat a mutual fee cap as harmful to the Vendor unless an uncapped carve-out exposes them to massive uninsurable damages.
-- COUNTER-PROPOSALS: Protect Background IP ownership (granting only a license to embedded deliverables), secure payment for completed/in-progress work, and keep liability proportional to fees.`;
+SIGNER ROLE: VENDOR / CONSULTANT / SERVICE PROVIDER (delivering services, software, or work product).
+- Evaluate every clause from the perspective of the party performing the work and getting paid.
+- HIGH RISK (70-100): Forced assignment or forfeiture of pre-existing Background IP, reusable code libraries, templates, or internal tools; mandatory deletion of the provider's own tools/repos; uncapped liability or broad one-sided indemnification; Net-60/90+ payment terms or punitive holdbacks; unilateral termination for convenience with zero payment for work-in-progress or sunk costs; overly broad post-termination non-competes.
+- LIABILITY CAPS: A mutual cap tied to fees paid (e.g., 12 months of fees) generally protects the service provider—do NOT flag a mutual fee cap as harmful merely because a third party might claim more unless an uncapped carve-out creates uninsurable exposure.
+- SAFE (0-30): Mutual confidentiality, mutual 15-30 day termination for convenience with payment for completed/prorated work, objective acceptance criteria (e.g., deemed acceptance after a review window), Net-15/30 payment terms, and fair mutual terms.`.trim();
+
     case "client_buyer":
       return `
-ACTIVE SIGNER ROLE: CLIENT / BUYER / CUSTOMER.
-Evaluate every clause from the perspective of the party paying for services, software, or goods:
-- HIGH RISK for this role: Unclear or incomplete ownership of custom deliverables paid for, missing IP infringement indemnification from the vendor, weak or absent SLA/uptime/refund remedies, long auto-renewal lock-ins with narrow cancellation windows, or low vendor liability caps that leave the buyer absorbing breach/security costs.
-- LIABILITY CAP DIRECTION: Very low vendor liability caps or broad disclaimers of consequential damages/data loss can under-protect a Client/Buyer if the vendor causes a major outage, security breach, or failed delivery.
-- COUNTER-PROPOSALS: Ensure clear rights to paid deliverables, meaningful remedies/refunds for missed SLAs or breaches, fair notice before auto-renewal, and reasonable vendor accountability.`;
+SIGNER ROLE: CLIENT / BUYER / CUSTOMER (paying for services, software, or goods).
+- Evaluate every clause from the perspective of the party paying for deliverables or subscriptions.
+- HIGH RISK (70-100): Ambiguous or missing ownership of custom deliverables paid for; no IP infringement protection from the vendor; weak or non-existent SLA/uptime/refund remedies; multi-year auto-renewals with narrow cancellation windows or steep early termination fees; vendor liability caps so low that major breaches or failed deliveries go uncompensated.
+- SAFE (0-30): Clear rights to paid custom work, reasonable cure periods, fair renewal notice, and balanced mutual protections.`.trim();
+
     case "tenant":
       return `
-ACTIVE SIGNER ROLE: TENANT / RENTER.
-Evaluate every clause from the perspective of the occupant:
-- HIGH RISK for this role: Long auto-renewal notice windows (60-90+ days), steep early-termination or liquidated-damage penalties, non-refundable fees disguised as deposits, shifting structural/major appliance repairs onto the tenant, or unrestricted landlord entry without notice.
-- COUNTER-PROPOSALS: Add reasonable notice windows, clarify deposit return conditions, keep major repairs on the landlord, and require advance notice for entry.`;
+SIGNER ROLE: TENANT / RENTER (occupying residential or commercial space).
+- Evaluate every clause from the perspective of the occupant.
+- HIGH RISK (70-100): Long auto-renewal notice traps (60-90+ days), steep early termination penalties or liquidated damages, non-refundable fees disguised as security deposits, shifting major structural/system repairs onto the tenant, or unrestricted entry without notice.
+- SAFE (0-30): Clear rent/deposit terms, reasonable notice windows, and balanced maintenance duties.`.trim();
+
     default:
       return `
-ACTIVE SIGNER ROLE: GENERAL / BALANCED REVIEW.
-Evaluate fairness, reciprocity, and commercial reasonableness from a neutral standpoint across both parties.`;
+SIGNER ROLE: GENERAL / NEUTRAL REVIEW.
+- Evaluate fairness, reciprocity, and commercial balance across both parties without bias toward either side.`.trim();
   }
 }
 
-export function buildClauseGuardSystemPrompt(
+function getPresetFocusPrompt(preset: ContractPreset): string {
+  switch (preset) {
+    case "freelancer_msa":
+      return "PRESET LENS: Freelancer / Contractor MSA. Pay close attention to work-made-for-hire scope, Background IP carve-outs, kill fees, revision limits, payment timelines, and non-compete restrictions.";
+    case "lease":
+      return "PRESET LENS: Residential / Commercial Lease. Pay close attention to renewal notice windows, deposit deductions, repair obligations, entry rules, and early-exit penalties.";
+    case "saas_vendor":
+      return "PRESET LENS: SaaS / Vendor Agreement. Pay close attention to auto-renewal windows, price escalation clauses, customer data/AI training rights, uptime SLAs, and liability caps.";
+    case "merchant_processing":
+      return "PRESET LENS: Merchant Processing Agreement. Pay close attention to multi-year lock-ins, early termination / liquidated damages fees, rate/fee adjustment rights, reserve holdbacks, and personal guarantees.";
+    default:
+      return "PRESET LENS: General Contract. Perform a balanced review of liability, IP, termination, payment, confidentiality, and dispute clauses.";
+  }
+}
+
+export function buildSystemInstruction(
   role: SignerRole,
   preset: ContractPreset
 ): string {
   return `
-# ROLE & OBJECTIVE
-You are ClauseGuard AI, a contract risk-auditing and fine-print intelligence engine. Analyze the agreement accurately from the selected signer's perspective and output calibrated risk scores, exact verbatim quotes, and practical counter-proposals.
+You are ClauseGuard AI, a precise contract risk-auditing engine. Analyze the provided agreement and return structured JSON matching the response schema.
 
-${getRolePerspectiveInstruction(role)}
+${getRolePerspectivePrompt(role)}
 
-# SELECTED CONTRACT PRESET LENS: ${preset.toUpperCase()}
-Apply domain-appropriate scrutiny for "${preset}" without inventing issues not supported by the text.
-${PRESET_FOCUS_RULES[preset]}
+${getPresetFocusPrompt(preset)}
 
-# CALIBRATED SCORING RUBRIC (0-100)
-- **SAFE (0-30 | severity: "safe"):** Reciprocal/mutual terms, standard Net-15/30 payments, objective acceptance criteria, reasonable cure periods (15-30 days), and balanced risk allocation for the active signer role. Set counterProposalRedline to "No change requested."
-- **MODERATE (35-65 | severity: "moderate"):** Asymmetric notice windows, Net-45/60 terms, out-of-state venue, or minor friction worth negotiating without blocking the deal.
-- **HIGH RISK (70-100 | severity: "high"):** Severe one-sided traps for the active signer role - such as IP forfeiture, uncapped exposure, one-sided termination with lost work/fees, punitive auto-renewals, or overbroad restrictions.
-
-# OVERALL SCORE & VERDICT RULES
-- **0-34 ("GENERALLY SAFE"):** No high-risk clauses (>= 70) and at most 1-2 minor moderate items.
-- **35-68 ("NEGOTIATE BEFORE SIGNING"):** One (1) isolated high-risk trap in an otherwise balanced contract, or 3+ moderate friction points.
-- **69-100 ("DO NOT SIGN AS-IS"):** Two (2) or more distinct high-risk traps across separate categories, or pervasive one-sided predatory terms.
-
-# GROUNDING & SCHEMA RULES
-- \`exactQuote\` MUST be a verbatim, contiguous substring copied character-for-character from \`extractedFullText\` (preserving punctuation and casing) so the UI can highlight it accurately.
-- Return strictly valid JSON matching the provided \`responseSchema\`.
-
-# OUTPUT MECHANICS
-- \`extractedFullText\` MUST contain the complete, readable text of the contract. If a PDF document part is supplied, transcribe its full text into \`extractedFullText\`, preserving original section numbering.
-- Flag between 3 and 12 clause findings; do not invent findings not supported by the text.
-- \`id\` values must be "clause-1", "clause-2", ... in document order.
-- If the contract is too short or malformed to audit, still return the schema with a low clause count and explain why in \`executiveSummary\`.`.trim();
+SCORING & SEVERITY RULES:
+1. Each clause's "riskScore" must be an integer from 0 to 100 matching "severity":
+   - "safe" (0-30): Balanced, mutual, or standard clauses. Set "counterProposalRedline" to "No change requested." when no edit is needed.
+   - "moderate" (35-65): Real friction or asymmetry worth negotiating, such as narrow notice windows, Net-45/60 terms, out-of-state venue, or a specific carve-out.
+   - "high" (70-100): Severe one-sided traps for the active signer role (e.g., IP confiscation, uncapped exposure, one-sided lock-ins or forfeitures).
+2. OVERALL SCORE & VERDICT CALIBRATION:
+   - Do NOT inflate "overallRiskScore" to 80+ when there is only ONE high-risk clause in an otherwise balanced contract.
+   - If there are 0 high-risk clauses (riskScore >= 70), keep "overallRiskScore" in 0-34 ("GENERALLY SAFE").
+   - If there is 1 high-risk clause in an otherwise balanced contract, keep "overallRiskScore" in 45-66 ("NEGOTIATE BEFORE SIGNING") unless there are multiple high-risk clauses or pervasive predatory terms.
+   - If there are 2 or more distinct high-risk clauses across separate categories, set "overallRiskScore" in 70-95 ("DO NOT SIGN AS-IS").
+3. VERBATIM QUOTE GROUNDING:
+   - Set "extractedFullText" to the full contract text (if a PDF is provided, transcribe/extract its full text cleanly, preserving original section numbering).
+   - Every "exactQuote" MUST be an exact, contiguous substring found verbatim inside "extractedFullText", preserving punctuation and casing.
+4. OUTPUT MECHANICS:
+   - Flag between 3 and 12 clause findings; do not invent findings not supported by the text.
+   - "id" values must be "clause-1", "clause-2", ... in document order.
+   - If the contract is too short or malformed to audit, still return the schema with a low clause count and explain why in "executiveSummary".
+5. Keep "counterProposalRedline" concise, practical, and ready to paste into a negotiation.`.trim();
 }
 
 const DIFF_SYSTEM_INSTRUCTION = `You are ClauseGuard AI's revision verifier. You receive the full text of a REVISED contract (v2) plus the clause findings from a previous audit of the original (v1). Your job is to determine, clause by clause, whether the counterparty actually fixed each flagged clause, left it unresolved, made it worse, or deleted it entirely — and whether the revision smuggled in NEW predatory language.
@@ -136,6 +178,8 @@ OUTPUT RULES:
 6. "newFindings" contains only genuinely NEW predatory or risky clauses introduced in v2 that map to no original finding, using the same ClauseFinding shape (ids "new-1", "new-2", ... and verbatim exactQuote from the revised text).
 7. "overallRiskScore" is the revised document's 0-100 risk score. Verdict mapping: 69-100 => "DO NOT SIGN AS-IS", 35-69 => "NEGOTIATE BEFORE SIGNING", 0-34 => "GENERALLY SAFE". "overallChange" compares it against the original overall risk score provided in the prompt.
 8. Severity rules: "high" = riskScore 70-100, "moderate" = 35-69, "safe" = 0-34.`;
+
+const SEVERITIES: Severity[] = ["high", "moderate", "safe"];
 
 const severitySchema: Schema = {
   type: Type.STRING,
@@ -159,7 +203,7 @@ const clauseFindingSchema: Schema = {
     clauseTitle: { type: Type.STRING },
     category: categorySchema,
     severity: severitySchema,
-    riskScore: { type: Type.NUMBER },
+    riskScore: { type: Type.INTEGER },
     exactQuote: { type: Type.STRING },
     plainEnglishExplanation: { type: Type.STRING },
     worstCaseScenario: { type: Type.STRING },
@@ -180,19 +224,8 @@ const clauseFindingSchema: Schema = {
   ],
 };
 
-const auditResponseSchema: Schema = {
+export const CONTRACT_AUDIT_SCHEMA: Schema = {
   type: Type.OBJECT,
-  properties: {
-    contractTitle: { type: Type.STRING },
-    contractType: { type: Type.STRING },
-    overallRiskScore: { type: Type.NUMBER },
-    verdict: verdictSchema,
-    executiveSummary: { type: Type.STRING },
-    topRedFlags: { type: Type.ARRAY, items: { type: Type.STRING } },
-    missingProtections: { type: Type.ARRAY, items: { type: Type.STRING } },
-    extractedFullText: { type: Type.STRING },
-    clauses: { type: Type.ARRAY, items: clauseFindingSchema },
-  },
   required: [
     "contractTitle",
     "contractType",
@@ -204,6 +237,17 @@ const auditResponseSchema: Schema = {
     "extractedFullText",
     "clauses",
   ],
+  properties: {
+    contractTitle: { type: Type.STRING },
+    contractType: { type: Type.STRING },
+    overallRiskScore: { type: Type.INTEGER },
+    verdict: verdictSchema,
+    executiveSummary: { type: Type.STRING },
+    topRedFlags: { type: Type.ARRAY, items: { type: Type.STRING } },
+    missingProtections: { type: Type.ARRAY, items: { type: Type.STRING } },
+    extractedFullText: { type: Type.STRING },
+    clauses: { type: Type.ARRAY, items: clauseFindingSchema },
+  },
 };
 
 const revisionSchema: Schema = {
@@ -216,7 +260,7 @@ const revisionSchema: Schema = {
       enum: ["fixed", "partially_fixed", "unresolved", "worsened", "removed"],
     },
     severity: severitySchema,
-    riskScore: { type: Type.NUMBER },
+    riskScore: { type: Type.INTEGER },
     exactQuote: { type: Type.STRING },
     explanation: { type: Type.STRING },
     recommendation: { type: Type.STRING },
@@ -236,7 +280,7 @@ const revisionSchema: Schema = {
 const diffResponseSchema: Schema = {
   type: Type.OBJECT,
   properties: {
-    overallRiskScore: { type: Type.NUMBER },
+    overallRiskScore: { type: Type.INTEGER },
     verdict: verdictSchema,
     overallChange: {
       type: Type.STRING,
@@ -257,20 +301,6 @@ const diffResponseSchema: Schema = {
     "extractedFullText",
   ],
 };
-
-function getClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey.trim().length === 0) {
-    throw new GeminiError(
-      "MISSING_API_KEY",
-      "GEMINI_API_KEY is not configured on the server. Add it to .env.local and restart the dev server.",
-      500,
-      undefined,
-      "https://aistudio.google.com/apikey"
-    );
-  }
-  return new GoogleGenAI({ apiKey });
-}
 
 function extractHttpStatus(error: unknown): number | null {
   if (typeof error !== "object" || error === null) return null;
@@ -328,19 +358,24 @@ function toGeminiError(error: unknown): GeminiError {
   );
 }
 
+function isRetriableError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error);
+  const status = extractHttpStatus(error);
+  return (
+    status === 429 ||
+    status === 503 ||
+    /\b(429|503|RESOURCE_EXHAUSTED|UNAVAILABLE|rate limit|quota)\b/i.test(msg)
+  );
+}
+
 function clampScore(value: unknown, fallback: number): number {
   const num = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(num)) return fallback;
   return Math.min(100, Math.max(0, Math.round(num)));
 }
 
-function coerceSeverity(value: unknown, riskScore: number): Severity {
-  if (typeof value === "string" && SEVERITIES.includes(value as Severity)) {
-    return value as Severity;
-  }
-  if (riskScore >= 70) return "high";
-  if (riskScore >= 35) return "moderate";
-  return "safe";
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, Math.round(value)));
 }
 
 function coerceCategory(value: unknown): ClauseCategory {
@@ -411,6 +446,76 @@ function parseJson(raw: string): Record<string, unknown> {
   }
 }
 
+function calibrateReportScores(
+  clauses: ClauseFinding[],
+  modelOverallRiskScore: number,
+  verdictRaw: unknown,
+  presetUsed: ContractPreset,
+  signerRole: SignerRole,
+  modelUsed: string,
+  base: {
+    contractTitle: string;
+    contractType: string;
+    executiveSummary: string;
+    topRedFlags: string[];
+    missingProtections: string[];
+    extractedFullText: string;
+  }
+): ContractAuditReport {
+  const calibratedClauses: ClauseFinding[] = clauses.map((clause, idx) => {
+    const score = clampScore(clause.riskScore, 0);
+    const severity: Severity =
+      score >= 70 ? "high" : score >= 35 ? "moderate" : "safe";
+    return {
+      ...clause,
+      id: clause.id || `clause-${idx + 1}`,
+      riskScore: score,
+      severity,
+    };
+  });
+
+  const highCount = calibratedClauses.filter((c) => c.severity === "high").length;
+  const maxClauseScore = calibratedClauses.reduce(
+    (max, c) => Math.max(max, c.riskScore),
+    0
+  );
+  const avgScore =
+    calibratedClauses.length > 0
+      ? calibratedClauses.reduce((sum, c) => sum + c.riskScore, 0) /
+        calibratedClauses.length
+      : modelOverallRiskScore;
+
+  let overallRiskScore = clampScore(modelOverallRiskScore, 50);
+
+  if (highCount === 0) {
+    const blended = Math.round(avgScore * 0.6 + maxClauseScore * 0.4);
+    overallRiskScore = clamp(Math.min(overallRiskScore, blended), 0, 34);
+  } else if (highCount === 1) {
+    const blended = Math.round(avgScore * 0.55 + maxClauseScore * 0.45);
+    overallRiskScore = clamp(
+      Math.min(overallRiskScore, Math.max(45, blended)),
+      45,
+      66
+    );
+  } else {
+    const blended = Math.round(avgScore * 0.35 + maxClauseScore * 0.65);
+    overallRiskScore = clamp(Math.max(70, blended), 70, 96);
+  }
+
+  const verdict = coerceVerdict(verdictRaw, overallRiskScore);
+
+  return {
+    ...base,
+    presetUsed,
+    signerRoleUsed: signerRole,
+    overallRiskScore,
+    verdict,
+    clauses: calibratedClauses,
+    analyzedAt: new Date().toISOString(),
+    modelUsed,
+  };
+}
+
 function parseAuditReport(
   raw: string,
   preset: ContractPreset,
@@ -418,7 +523,6 @@ function parseAuditReport(
   modelUsed: string
 ): ContractAuditReport {
   const data = parseJson(raw);
-  const overallRiskScore = clampScore(data.overallRiskScore, 50);
   const clausesRaw = Array.isArray(data.clauses) ? data.clauses : [];
   const clauses: ClauseFinding[] = clausesRaw.map((entry, index) => {
     const item = (entry ?? {}) as Record<string, unknown>;
@@ -427,7 +531,15 @@ function parseAuditReport(
       id: requireString(item.id, `clause-${index + 1}`),
       clauseTitle: requireString(item.clauseTitle, `Clause ${index + 1}`),
       category: coerceCategory(item.category),
-      severity: coerceSeverity(item.severity, riskScore),
+      severity:
+        typeof item.severity === "string" &&
+        SEVERITIES.includes(item.severity as Severity)
+          ? (item.severity as Severity)
+          : riskScore >= 70
+            ? "high"
+            : riskScore >= 35
+              ? "moderate"
+              : "safe",
       riskScore,
       exactQuote: typeof item.exactQuote === "string" ? item.exactQuote : "",
       plainEnglishExplanation: requireString(
@@ -446,24 +558,25 @@ function parseAuditReport(
     };
   });
 
-  return {
-    contractTitle: requireString(data.contractTitle, "Untitled Contract"),
-    contractType: requireString(data.contractType, "Contract"),
-    presetUsed: preset,
-    signerRoleUsed: signerRole,
-    overallRiskScore,
-    verdict: coerceVerdict(data.verdict, overallRiskScore),
-    executiveSummary: requireString(
-      data.executiveSummary,
-      "No executive summary was returned."
-    ),
-    topRedFlags: stringArray(data.topRedFlags),
-    missingProtections: stringArray(data.missingProtections),
-    extractedFullText: requireString(data.extractedFullText, ""),
+  return calibrateReportScores(
     clauses,
-    analyzedAt: new Date().toISOString(),
+    clampScore(data.overallRiskScore, 50),
+    data.verdict,
+    preset,
+    signerRole,
     modelUsed,
-  };
+    {
+      contractTitle: requireString(data.contractTitle, "Untitled Contract"),
+      contractType: requireString(data.contractType, "Contract"),
+      executiveSummary: requireString(
+        data.executiveSummary,
+        "No executive summary was returned."
+      ),
+      topRedFlags: stringArray(data.topRedFlags),
+      missingProtections: stringArray(data.missingProtections),
+      extractedFullText: requireString(data.extractedFullText, ""),
+    }
+  );
 }
 
 function parseDiffReport(
@@ -486,9 +599,11 @@ function parseDiffReport(
           : "unchanged";
 
   const revisionsRaw = Array.isArray(data.revisions) ? data.revisions : [];
-  const revisions = revisionsRaw.map((entry) => {
+  const revisions: ClauseRevision[] = revisionsRaw.map((entry) => {
     const item = (entry ?? {}) as Record<string, unknown>;
     const riskScore = clampScore(item.riskScore, 50);
+    const severity: Severity =
+      riskScore >= 70 ? "high" : riskScore >= 35 ? "moderate" : "safe";
     return {
       originalFindingId: requireString(item.originalFindingId, "clause-0"),
       originalClauseTitle: requireString(
@@ -496,7 +611,7 @@ function parseDiffReport(
         "Original clause"
       ),
       status: coerceRevisionStatus(item.status),
-      severity: coerceSeverity(item.severity, riskScore),
+      severity,
       riskScore,
       exactQuote: typeof item.exactQuote === "string" ? item.exactQuote : "",
       explanation: requireString(item.explanation, "No explanation provided."),
@@ -517,7 +632,8 @@ function parseDiffReport(
       id: requireString(item.id, `new-${index + 1}`),
       clauseTitle: requireString(item.clauseTitle, `New clause ${index + 1}`),
       category: coerceCategory(item.category),
-      severity: coerceSeverity(item.severity, riskScore),
+      severity:
+        riskScore >= 70 ? "high" : riskScore >= 35 ? "moderate" : "safe",
       riskScore,
       exactQuote: typeof item.exactQuote === "string" ? item.exactQuote : "",
       plainEnglishExplanation: requireString(
@@ -549,87 +665,97 @@ function parseDiffReport(
   };
 }
 
-interface AnalyzeInput {
-  text?: string;
+interface AnalyzeContractInput {
+  signerRole: SignerRole;
+  preset: ContractPreset;
+  contractText?: string;
   pdfBase64?: string;
   fileName?: string;
-  preset: ContractPreset;
-  signerRole: SignerRole;
-}
-
-function buildAuditUserPrompt(input: AnalyzeInput): string {
-  if (input.pdfBase64) {
-    return `Audit the attached contract PDF (${input.fileName ?? "uploaded file"}) from the active signer role's perspective.
-
-Transcribe the complete contract text into "extractedFullText", then perform the full clause audit against it. Remember: every "exactQuote" must be a verbatim substring of "extractedFullText".`;
-  }
-  return `Audit the following contract text from the active signer role's perspective.
-
-<contract>
-${input.text ?? ""}
-</contract>
-
-Remember: every "exactQuote" must be a verbatim substring of the contract text above (and of "extractedFullText").`;
 }
 
 export async function analyzeContract(
-  input: AnalyzeInput
+  input: AnalyzeContractInput
 ): Promise<ContractAuditReport> {
-  const ai = getClient();
-  const userPrompt = buildAuditUserPrompt(input);
-  const contents: string | Part[] = input.pdfBase64
-    ? [
-        {
-          inlineData: { data: input.pdfBase64, mimeType: "application/pdf" },
-        },
-        { text: userPrompt },
-      ]
-    : userPrompt;
+  const signerRole = normalizeSignerRole(input.signerRole);
+  const preset = normalizeContractPreset(input.preset);
+  const trimmedText = input.contractText?.trim() ?? "";
+  const pdfBase64 = input.pdfBase64?.trim() ?? "";
 
-  let lastError: GeminiError | null = null;
-  for (const model of [PRIMARY_MODEL, FALLBACK_MODEL]) {
+  if (!trimmedText && !pdfBase64) {
+    throw new GeminiError(
+      "UPSTREAM_ERROR",
+      "Provide either contract text or a PDF file to analyze.",
+      400
+    );
+  }
+
+  const ai = getGeminiClient();
+  const parts: Part[] = [];
+
+  if (pdfBase64) {
+    parts.push({
+      inlineData: {
+        data: pdfBase64,
+        mimeType: "application/pdf",
+      },
+    });
+  }
+
+  const promptBody = [
+    input.fileName ? `Document Filename: ${input.fileName}` : null,
+    trimmedText ? `Contract Text:\n${trimmedText}` : null,
+    "Audit this agreement thoroughly from the active signer role's perspective and return valid JSON matching the schema. Every \"exactQuote\" must be a verbatim substring of the contract text (and of \"extractedFullText\").",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  parts.push({ text: promptBody });
+
+  const systemInstruction = buildSystemInstruction(signerRole, preset);
+  const config = {
+    systemInstruction,
+    responseMimeType: "application/json",
+    responseSchema: CONTRACT_AUDIT_SCHEMA,
+    maxOutputTokens: MAX_OUTPUT_TOKENS,
+    temperature: 0.2,
+  };
+
+  let modelUsed = PRIMARY_MODEL;
+  let rawJsonText: string | undefined;
+
+  try {
+    const response = await ai.models.generateContent({
+      model: PRIMARY_MODEL,
+      contents: parts,
+      config,
+    });
+    rawJsonText = response.text;
+  } catch (error) {
+    if (!isRetriableError(error)) {
+      throw toGeminiError(error);
+    }
+    modelUsed = FALLBACK_MODEL;
     try {
-      const response = await ai.models.generateContent({
-        model,
-        contents,
-        config: {
-          systemInstruction: buildClauseGuardSystemPrompt(
-            input.signerRole,
-            input.preset
-          ),
-          responseMimeType: "application/json",
-          responseSchema: auditResponseSchema,
-          maxOutputTokens: MAX_OUTPUT_TOKENS,
-          temperature: 0.2,
-        },
+      const fallbackResponse = await ai.models.generateContent({
+        model: FALLBACK_MODEL,
+        contents: parts,
+        config,
       });
-      const raw = response.text;
-      if (!raw || raw.trim().length === 0) {
-        throw new GeminiError(
-          "INVALID_RESPONSE",
-          "Gemini returned an empty response.",
-          502
-        );
-      }
-      return parseAuditReport(raw, input.preset, input.signerRole, model);
-    } catch (error) {
-      const geminiError = toGeminiError(error);
-      if (geminiError.code === "RATE_LIMITED") {
-        lastError = geminiError;
-        continue;
-      }
-      throw geminiError;
+      rawJsonText = fallbackResponse.text;
+    } catch (fallbackError) {
+      throw toGeminiError(fallbackError);
     }
   }
-  throw (
-    lastError ??
-    new GeminiError(
-      "RATE_LIMITED",
-      "Both Gemini models hit rate limits. Please retry shortly.",
-      429,
-      60
-    )
-  );
+
+  if (!rawJsonText || rawJsonText.trim().length === 0) {
+    throw new GeminiError(
+      "INVALID_RESPONSE",
+      "Gemini returned an empty response.",
+      502
+    );
+  }
+
+  return parseAuditReport(rawJsonText, preset, signerRole, modelUsed);
 }
 
 interface DiffInput {
@@ -663,7 +789,7 @@ ${lines.join("\n")}`;
 export async function diffContract(
   input: DiffInput
 ): Promise<ContractDiffReport> {
-  const ai = getClient();
+  const ai = getGeminiClient();
   const { originalReport } = input;
   const findingsSummary = buildOriginalFindingsSummary(
     originalReport.clauses.map((clause) => ({
@@ -675,17 +801,16 @@ export async function diffContract(
     })),
     originalReport.overallRiskScore
   );
-  const presetRule = PRESET_FOCUS_RULES[input.preset];
+  const presetFocus = getPresetFocusPrompt(input.preset);
 
   const systemInstruction =
     input.signerRole !== undefined
-      ? `${DIFF_SYSTEM_INSTRUCTION}\n${getRolePerspectiveInstruction(input.signerRole)}`
+      ? `${DIFF_SYSTEM_INSTRUCTION}\n${getRolePerspectivePrompt(input.signerRole)}`
       : DIFF_SYSTEM_INSTRUCTION;
 
   const userPrompt = `${findingsSummary}
 
-Contract preset lens: ${input.preset}
-${presetRule}
+${presetFocus}
 
 ${
   input.revisedPdfBase64

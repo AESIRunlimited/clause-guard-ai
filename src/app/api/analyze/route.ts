@@ -115,7 +115,7 @@ export async function POST(request: Request): Promise<NextResponse> {
         signerRole: signerRole as SignerRole,
       }
     : {
-        text,
+        contractText: text,
         preset: preset as ContractPreset,
         signerRole: signerRole as SignerRole,
       };
