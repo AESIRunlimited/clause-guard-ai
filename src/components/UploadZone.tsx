@@ -17,8 +17,11 @@ import {
 import {
   CONTRACT_PRESETS,
   PRESET_LABELS,
+  SIGNER_ROLE_SHORT_LABELS,
+  SIGNER_ROLES,
   type AuditStatus,
   type ContractPreset,
+  type SignerRole,
 } from "@/types/audit";
 
 export const MAX_TEXT_CHARS = 120_000;
@@ -33,6 +36,8 @@ const STAGES = [
 interface UploadZoneProps {
   preset: ContractPreset;
   onPresetChange: (preset: ContractPreset) => void;
+  signerRole: SignerRole;
+  onSignerRoleChange: (role: SignerRole) => void;
   scrubEnabled: boolean;
   onScrubToggle: (enabled: boolean) => void;
   text: string;
@@ -52,6 +57,8 @@ interface UploadZoneProps {
 export default function UploadZone({
   preset,
   onPresetChange,
+  signerRole,
+  onSignerRoleChange,
   scrubEnabled,
   onScrubToggle,
   text,
@@ -153,6 +160,35 @@ export default function UploadZone({
               );
             })}
           </div>
+        </div>
+
+        <div>
+          <label className="mb-2 block text-[11px] font-medium uppercase tracking-wider text-[#A1A1AA]">
+            I Am Signing As
+          </label>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {SIGNER_ROLES.map((role) => {
+              const active = signerRole === role;
+              return (
+                <button
+                  key={role}
+                  type="button"
+                  onClick={() => onSignerRoleChange(role)}
+                  className={`rounded-lg border px-3 py-2.5 text-left text-xs transition ${
+                    active
+                      ? "border-[#B537F2]/60 bg-[#B537F2]/10 text-[#B537F2] shadow-[0_0_12px_rgba(181,55,242,0.15)]"
+                      : "border-[#27272A] bg-black text-[#A1A1AA] hover:border-[#3F3F46] hover:text-[#FAFAFA]"
+                  }`}
+                >
+                  {SIGNER_ROLE_SHORT_LABELS[role].replace("Signing as: ", "")}
+                </button>
+              );
+            })}
+          </div>
+          <p className="mt-1.5 text-[10px] leading-relaxed text-[#52525B]">
+            {SIGNER_ROLE_SHORT_LABELS[signerRole]} — the same clause can protect
+            one side and trap the other; findings are scored from this side.
+          </p>
         </div>
 
         <div className="flex items-center gap-1 rounded-lg border border-[#27272A] bg-black p-1">

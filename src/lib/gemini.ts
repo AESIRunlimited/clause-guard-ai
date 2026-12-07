@@ -9,6 +9,7 @@ import {
   type ContractPreset,
   type RevisionStatus,
   type Severity,
+  type SignerRole,
   type Verdict,
 } from "@/types/audit";
 
@@ -60,19 +61,69 @@ const PRESET_FOCUS_RULES: Record<ContractPreset, string> = {
     "- Merchant Processing Agreement lens: scrutinize 3-year (or longer) auto-renewing terms, liquidated damages and early termination fees (ETFs), tiered-pricing rate-hike clauses, and personal guarantees signed by owners.",
 };
 
-const AUDIT_SYSTEM_INSTRUCTION = `You are ClauseGuard AI, a ruthless but fair contract risk auditor. You analyze contracts, leases, MSAs, SaaS agreements, and merchant agreements clause by clause and protect the party who did NOT draft the document.
+export function getRolePerspectiveInstruction(role: SignerRole): string {
+  switch (role) {
+    case "vendor_consultant":
+      return `
+ACTIVE SIGNER ROLE: VENDOR / CONSULTANT / SERVICE PROVIDER.
+Evaluate every clause from the perspective of the party delivering services, software, or goods:
+- HIGH RISK for this role: Forced assignment or forfeiture of pre-existing Background IP/tools/libraries, uncapped liability or broad one-sided indemnification, Net-60/90+ payment terms or heavy retention holdbacks, unilateral termination for convenience with zero payment for work-in-progress or sunk costs, and sweeping post-termination non-competes.
+- LIABILITY CAP DIRECTION: A mutual limitation of liability tied to fees paid (e.g., 12 months of fees) generally protects a Vendor/Consultant; do NOT treat a mutual fee cap as harmful to the Vendor unless an uncapped carve-out exposes them to massive uninsurable damages.
+- COUNTER-PROPOSALS: Protect Background IP ownership (granting only a license to embedded deliverables), secure payment for completed/in-progress work, and keep liability proportional to fees.`;
+    case "client_buyer":
+      return `
+ACTIVE SIGNER ROLE: CLIENT / BUYER / CUSTOMER.
+Evaluate every clause from the perspective of the party paying for services, software, or goods:
+- HIGH RISK for this role: Unclear or incomplete ownership of custom deliverables paid for, missing IP infringement indemnification from the vendor, weak or absent SLA/uptime/refund remedies, long auto-renewal lock-ins with narrow cancellation windows, or low vendor liability caps that leave the buyer absorbing breach/security costs.
+- LIABILITY CAP DIRECTION: Very low vendor liability caps or broad disclaimers of consequential damages/data loss can under-protect a Client/Buyer if the vendor causes a major outage, security breach, or failed delivery.
+- COUNTER-PROPOSALS: Ensure clear rights to paid deliverables, meaningful remedies/refunds for missed SLAs or breaches, fair notice before auto-renewal, and reasonable vendor accountability.`;
+    case "tenant":
+      return `
+ACTIVE SIGNER ROLE: TENANT / RENTER.
+Evaluate every clause from the perspective of the occupant:
+- HIGH RISK for this role: Long auto-renewal notice windows (60-90+ days), steep early-termination or liquidated-damage penalties, non-refundable fees disguised as deposits, shifting structural/major appliance repairs onto the tenant, or unrestricted landlord entry without notice.
+- COUNTER-PROPOSALS: Add reasonable notice windows, clarify deposit return conditions, keep major repairs on the landlord, and require advance notice for entry.`;
+    default:
+      return `
+ACTIVE SIGNER ROLE: GENERAL / BALANCED REVIEW.
+Evaluate fairness, reciprocity, and commercial reasonableness from a neutral standpoint across both parties.`;
+  }
+}
 
-OUTPUT RULES:
-1. Return ONLY valid JSON matching the provided response schema. No markdown fences, no commentary.
-2. "extractedFullText" MUST contain the complete, readable text of the contract as provided to you. If a PDF document part is supplied, transcribe its full text into "extractedFullText". Preserve original section numbering.
-3. "exactQuote" for every clause finding MUST be a verbatim, contiguous substring copied character-for-character from "extractedFullText", preserving punctuation, capitalization, and spacing exactly. Never paraphrase, truncate mid-word, or merge non-adjacent sentences. Keep quotes between 20 and 400 characters when possible.
-4. Flag between 3 and 12 clause findings. Include at least one "safe" finding only if genuinely benign clauses exist; do not invent findings.
-5. Severity rules: "high" when riskScore is 70-100, "moderate" when 35-69, "safe" when 0-34.
-6. "overallRiskScore" (0-100) must be consistent with the clause findings. Verdict mapping: 70-100 => "DO NOT SIGN AS-IS", 35-69 => "NEGOTIATE BEFORE SIGNING", 0-34 => "GENERALLY SAFE".
-7. "counterProposalRedline" must be copy-ready replacement contract language written in formal legalese, ready to paste into a redline. "negotiationTip" is one or two sentences of practical leverage advice.
-8. "plainEnglishExplanation" explains "Why this hurts you" in plain, direct language a non-lawyer understands. "worstCaseScenario" describes the concrete worst-case outcome with plausible specifics.
-9. "id" values must be "clause-1", "clause-2", ... in document order.
-10. Be specific: reference actual durations, dollar amounts, notice windows, and jurisdiction names found in the text. If the contract is too short or malformed to audit, still return the schema with a low clause count and explain why in "executiveSummary".`;
+export function buildClauseGuardSystemPrompt(
+  role: SignerRole,
+  preset: ContractPreset
+): string {
+  return `
+# ROLE & OBJECTIVE
+You are ClauseGuard AI, a contract risk-auditing and fine-print intelligence engine. Analyze the agreement accurately from the selected signer's perspective and output calibrated risk scores, exact verbatim quotes, and practical counter-proposals.
+
+${getRolePerspectiveInstruction(role)}
+
+# SELECTED CONTRACT PRESET LENS: ${preset.toUpperCase()}
+Apply domain-appropriate scrutiny for "${preset}" without inventing issues not supported by the text.
+${PRESET_FOCUS_RULES[preset]}
+
+# CALIBRATED SCORING RUBRIC (0-100)
+- **SAFE (0-30 | severity: "safe"):** Reciprocal/mutual terms, standard Net-15/30 payments, objective acceptance criteria, reasonable cure periods (15-30 days), and balanced risk allocation for the active signer role. Set counterProposalRedline to "No change requested."
+- **MODERATE (35-65 | severity: "moderate"):** Asymmetric notice windows, Net-45/60 terms, out-of-state venue, or minor friction worth negotiating without blocking the deal.
+- **HIGH RISK (70-100 | severity: "high"):** Severe one-sided traps for the active signer role - such as IP forfeiture, uncapped exposure, one-sided termination with lost work/fees, punitive auto-renewals, or overbroad restrictions.
+
+# OVERALL SCORE & VERDICT RULES
+- **0-34 ("GENERALLY SAFE"):** No high-risk clauses (>= 70) and at most 1-2 minor moderate items.
+- **35-68 ("NEGOTIATE BEFORE SIGNING"):** One (1) isolated high-risk trap in an otherwise balanced contract, or 3+ moderate friction points.
+- **69-100 ("DO NOT SIGN AS-IS"):** Two (2) or more distinct high-risk traps across separate categories, or pervasive one-sided predatory terms.
+
+# GROUNDING & SCHEMA RULES
+- \`exactQuote\` MUST be a verbatim, contiguous substring copied character-for-character from \`extractedFullText\` (preserving punctuation and casing) so the UI can highlight it accurately.
+- Return strictly valid JSON matching the provided \`responseSchema\`.
+
+# OUTPUT MECHANICS
+- \`extractedFullText\` MUST contain the complete, readable text of the contract. If a PDF document part is supplied, transcribe its full text into \`extractedFullText\`, preserving original section numbering.
+- Flag between 3 and 12 clause findings; do not invent findings not supported by the text.
+- \`id\` values must be "clause-1", "clause-2", ... in document order.
+- If the contract is too short or malformed to audit, still return the schema with a low clause count and explain why in \`executiveSummary\`.`.trim();
+}
 
 const DIFF_SYSTEM_INSTRUCTION = `You are ClauseGuard AI's revision verifier. You receive the full text of a REVISED contract (v2) plus the clause findings from a previous audit of the original (v1). Your job is to determine, clause by clause, whether the counterparty actually fixed each flagged clause, left it unresolved, made it worse, or deleted it entirely — and whether the revision smuggled in NEW predatory language.
 
@@ -83,7 +134,7 @@ OUTPUT RULES:
 4. Every original finding id must appear exactly once in "revisions". "originalFindingId" must match the provided id values ("clause-1", "clause-2", ...).
 5. status values: "fixed" (predatory term genuinely removed or neutralized), "partially_fixed" (improved but residual risk), "unresolved" (substantively unchanged), "worsened" (terms got harsher), "removed" (clause deleted; judge the net effect in "explanation").
 6. "newFindings" contains only genuinely NEW predatory or risky clauses introduced in v2 that map to no original finding, using the same ClauseFinding shape (ids "new-1", "new-2", ... and verbatim exactQuote from the revised text).
-7. "overallRiskScore" is the revised document's 0-100 risk score. Verdict mapping: 70-100 => "DO NOT SIGN AS-IS", 35-69 => "NEGOTIATE BEFORE SIGNING", 0-34 => "GENERALLY SAFE". "overallChange" compares it against the original overall risk score provided in the prompt.
+7. "overallRiskScore" is the revised document's 0-100 risk score. Verdict mapping: 69-100 => "DO NOT SIGN AS-IS", 35-69 => "NEGOTIATE BEFORE SIGNING", 0-34 => "GENERALLY SAFE". "overallChange" compares it against the original overall risk score provided in the prompt.
 8. Severity rules: "high" = riskScore 70-100, "moderate" = 35-69, "safe" = 0-34.`;
 
 const severitySchema: Schema = {
@@ -306,7 +357,7 @@ function coerceVerdict(value: unknown, overallRiskScore: number): Verdict {
   if (typeof value === "string" && VERDICTS.includes(value as Verdict)) {
     return value as Verdict;
   }
-  if (overallRiskScore >= 70) return "DO NOT SIGN AS-IS";
+  if (overallRiskScore >= 69) return "DO NOT SIGN AS-IS";
   if (overallRiskScore >= 35) return "NEGOTIATE BEFORE SIGNING";
   return "GENERALLY SAFE";
 }
@@ -363,6 +414,7 @@ function parseJson(raw: string): Record<string, unknown> {
 function parseAuditReport(
   raw: string,
   preset: ContractPreset,
+  signerRole: SignerRole,
   modelUsed: string
 ): ContractAuditReport {
   const data = parseJson(raw);
@@ -398,6 +450,7 @@ function parseAuditReport(
     contractTitle: requireString(data.contractTitle, "Untitled Contract"),
     contractType: requireString(data.contractType, "Contract"),
     presetUsed: preset,
+    signerRoleUsed: signerRole,
     overallRiskScore,
     verdict: coerceVerdict(data.verdict, overallRiskScore),
     executiveSummary: requireString(
@@ -501,24 +554,20 @@ interface AnalyzeInput {
   pdfBase64?: string;
   fileName?: string;
   preset: ContractPreset;
+  signerRole: SignerRole;
 }
 
 function buildAuditUserPrompt(input: AnalyzeInput): string {
-  const presetRule = PRESET_FOCUS_RULES[input.preset];
   if (input.pdfBase64) {
-    return `Audit the attached contract PDF (${input.fileName ?? "uploaded file"}).
-
-${presetRule}
+    return `Audit the attached contract PDF (${input.fileName ?? "uploaded file"}) from the active signer role's perspective.
 
 Transcribe the complete contract text into "extractedFullText", then perform the full clause audit against it. Remember: every "exactQuote" must be a verbatim substring of "extractedFullText".`;
   }
-  return `Audit the following contract text.
+  return `Audit the following contract text from the active signer role's perspective.
 
 <contract>
 ${input.text ?? ""}
 </contract>
-
-${presetRule}
 
 Remember: every "exactQuote" must be a verbatim substring of the contract text above (and of "extractedFullText").`;
 }
@@ -544,7 +593,10 @@ export async function analyzeContract(
         model,
         contents,
         config: {
-          systemInstruction: AUDIT_SYSTEM_INSTRUCTION,
+          systemInstruction: buildClauseGuardSystemPrompt(
+            input.signerRole,
+            input.preset
+          ),
           responseMimeType: "application/json",
           responseSchema: auditResponseSchema,
           maxOutputTokens: MAX_OUTPUT_TOKENS,
@@ -559,7 +611,7 @@ export async function analyzeContract(
           502
         );
       }
-      return parseAuditReport(raw, input.preset, model);
+      return parseAuditReport(raw, input.preset, input.signerRole, model);
     } catch (error) {
       const geminiError = toGeminiError(error);
       if (geminiError.code === "RATE_LIMITED") {
@@ -586,6 +638,7 @@ interface DiffInput {
   revisedPdfBase64?: string;
   revisedFileName?: string;
   preset: ContractPreset;
+  signerRole?: SignerRole;
 }
 
 function buildOriginalFindingsSummary(
@@ -624,6 +677,11 @@ export async function diffContract(
   );
   const presetRule = PRESET_FOCUS_RULES[input.preset];
 
+  const systemInstruction =
+    input.signerRole !== undefined
+      ? `${DIFF_SYSTEM_INSTRUCTION}\n${getRolePerspectiveInstruction(input.signerRole)}`
+      : DIFF_SYSTEM_INSTRUCTION;
+
   const userPrompt = `${findingsSummary}
 
 Contract preset lens: ${input.preset}
@@ -660,7 +718,7 @@ Verify every original finding against the revised text. Every revision "exactQuo
         model,
         contents,
         config: {
-          systemInstruction: DIFF_SYSTEM_INSTRUCTION,
+          systemInstruction,
           responseMimeType: "application/json",
           responseSchema: diffResponseSchema,
           maxOutputTokens: MAX_OUTPUT_TOKENS,

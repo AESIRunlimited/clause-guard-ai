@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import {
   PRESET_LABELS,
+  SIGNER_ROLE_LABELS,
   type ClauseFinding,
   type ContractAuditReport,
   type Severity,
@@ -117,6 +118,9 @@ export default function AuditWorkspace({
                 </span>
                 <span className="rounded-full border border-[#00E5FF]/30 bg-[#00E5FF]/5 px-2 py-0.5 text-[#00E5FF]">
                   {PRESET_LABELS[report.presetUsed]}
+                </span>
+                <span className="rounded-full border border-[#FFB800]/30 bg-[#FFB800]/5 px-2 py-0.5 text-[#FFB800]">
+                  {SIGNER_ROLE_LABELS[report.signerRoleUsed]}
                 </span>
                 <span className="rounded-full border border-[#B537F2]/30 bg-[#B537F2]/5 px-2 py-0.5 font-mono text-[#B537F2]">
                   {report.modelUsed}

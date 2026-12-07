@@ -7,9 +7,11 @@ import {
 } from "@/lib/gemini";
 import {
   CONTRACT_PRESETS,
-  type AnalyzeRequestBody,
+  SIGNER_ROLES,
+  type AnalyzeRequestPayload,
   type ApiErrorResponseBody,
   type ContractPreset,
+  type SignerRole,
 } from "@/types/audit";
 
 export const runtime = "nodejs";
@@ -27,9 +29,9 @@ function errorResponse(
 }
 
 export async function POST(request: Request): Promise<NextResponse> {
-  let body: AnalyzeRequestBody;
+  let body: AnalyzeRequestPayload;
   try {
-    body = (await request.json()) as AnalyzeRequestBody;
+    body = (await request.json()) as AnalyzeRequestPayload;
   } catch {
     return errorResponse(400, {
       error: {
@@ -49,13 +51,24 @@ export async function POST(request: Request): Promise<NextResponse> {
     });
   }
 
+  const signerRole = body?.signerRole;
+  if (typeof signerRole !== "string" || !SIGNER_ROLES.includes(signerRole)) {
+    return errorResponse(400, {
+      error: {
+        code: "INVALID_INPUT",
+        message: `signerRole must be one of: ${SIGNER_ROLES.join(", ")}.`,
+      },
+    });
+  }
+
   const pdfBase64 =
     typeof body.pdfBase64 === "string" && body.pdfBase64.length > 0
       ? body.pdfBase64
       : undefined;
   const text =
-    typeof body.text === "string" && body.text.trim().length > 0
-      ? body.text
+    typeof body.contractText === "string" &&
+    body.contractText.trim().length > 0
+      ? body.contractText
       : undefined;
   const fileName =
     typeof body.fileName === "string" && body.fileName.length > 0
@@ -67,7 +80,7 @@ export async function POST(request: Request): Promise<NextResponse> {
       error: {
         code: "INVALID_INPUT",
         message:
-          "Provide contract content: either `text` (pasted contract) or `pdfBase64` (uploaded PDF).",
+          "Provide contract content: either `contractText` (pasted contract) or `pdfBase64` (uploaded PDF).",
       },
     });
   }
@@ -94,13 +107,22 @@ export async function POST(request: Request): Promise<NextResponse> {
   }
 
   const input = pdfBase64
-    ? { pdfBase64, fileName, preset: preset as ContractPreset }
-    : { text, preset: preset as ContractPreset };
+    ? {
+        pdfBase64,
+        fileName,
+        preset: preset as ContractPreset,
+        signerRole: signerRole as SignerRole,
+      }
+    : {
+        text,
+        preset: preset as ContractPreset,
+        signerRole: signerRole as SignerRole,
+      };
 
   try {
     const report = await analyzeContract(input);
     return NextResponse.json({
-      report: { ...report, presetUsed: preset },
+      report: { ...report, presetUsed: preset, signerRoleUsed: signerRole },
     });
   } catch (error) {
     if (error instanceof GeminiError) {

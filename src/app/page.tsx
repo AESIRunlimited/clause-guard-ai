@@ -12,9 +12,12 @@ import {
   type ApiErrorResponseBody,
   type AnalyzeResponseBody,
   PRESET_LABELS,
+  SIGNER_ROLE_LABELS,
   type AuditStatus,
   type ContractAuditReport,
   type ContractPreset,
+  type SignerRole,
+  SUGGESTED_SIGNER_ROLES,
 } from "@/types/audit";
 import { arrayBufferToBase64, sha256Hex } from "@/lib/hash";
 import { SAMPLE_CONTRACT } from "@/lib/sampleContract";
@@ -49,6 +52,7 @@ const SETUP_URL = "https://aistudio.google.com/apikey";
 
 export default function Home() {
   const [preset, setPreset] = useState<ContractPreset>("freelancer_msa");
+  const [signerRole, setSignerRole] = useState<SignerRole>("vendor_consultant");
   const [scrubEnabled, setScrubEnabled] = useState(true);
   const [text, setText] = useState("");
   const [pdf, setPdf] = useState<PdfSource | null>(null);
@@ -162,7 +166,7 @@ export default function Home() {
 
     setScrubSummary(scrubMessage);
 
-    const cached = getCachedReport(hash, preset);
+    const cached = getCachedReport(hash, preset, signerRole);
     if (cached) {
       setReport(cached);
       setStatus("done");
@@ -183,10 +187,12 @@ export default function Home() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          text: workingText,
+          signerRole,
+          preset,
+          contractText: workingText,
           pdfBase64: pdf?.base64,
           fileName: pdf?.fileName,
-          preset,
+          sha256Hash: hash,
         }),
       });
       const data: unknown = await response.json();
@@ -239,11 +245,15 @@ export default function Home() {
         stageTimerRef.current = null;
       }
     }
-  }, [pdf, preset, scrubEnabled, startCooldown, text]);
+  }, [pdf, preset, signerRole, scrubEnabled, startCooldown, text]);
 
   const handleHistoryOpen = useCallback(
     (entry: HistoryEntry) => {
-      const cached = getCachedReport(entry.hash, entry.preset);
+      const cached = getCachedReport(
+        entry.hash,
+        entry.preset,
+        entry.signerRole
+      );
       if (!cached) {
         setHistoryError(
           "The cached report for this entry is no longer available. Re-run the audit from the ingestion view."
@@ -259,7 +269,7 @@ export default function Home() {
   );
 
   const handleHistoryDelete = useCallback((entry: HistoryEntry) => {
-    deleteHistoryEntry(entry.hash, entry.preset);
+    deleteHistoryEntry(entry.hash, entry.preset, entry.signerRole);
     setHistory(getHistory());
   }, []);
 
@@ -349,6 +359,13 @@ export default function Home() {
             preset={preset}
             onPresetChange={(next) => {
               setPreset(next);
+              setSignerRole(SUGGESTED_SIGNER_ROLES[next]);
+              setReport(null);
+              setStatus("idle");
+            }}
+            signerRole={signerRole}
+            onSignerRoleChange={(role) => {
+              setSignerRole(role);
               setReport(null);
               setStatus("idle");
             }}
@@ -423,8 +440,9 @@ export default function Home() {
                       <span className="min-w-0 flex-1 truncate text-xs text-[#D4D4D8]">
                         {entry.contractTitle}
                       </span>
-                      <span className="hidden shrink-0 text-[10px] text-[#52525B] sm:block">
+                      <span className="hidden shrink-0 text-[10px] text-[#52525B] lg:block">
                         {PRESET_LABELS[entry.preset]} ·{" "}
+                        {SIGNER_ROLE_LABELS[entry.signerRole].split(" (")[0]} ·{" "}
                         {new Date(entry.savedAt).toLocaleString()}
                       </span>
                     </button>

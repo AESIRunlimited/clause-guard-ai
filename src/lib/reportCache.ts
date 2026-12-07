@@ -1,4 +1,9 @@
-import type { ContractAuditReport, ContractPreset, Verdict } from "@/types/audit";
+import type {
+  ContractAuditReport,
+  ContractPreset,
+  SignerRole,
+  Verdict,
+} from "@/types/audit";
 
 const REPORT_CACHE_PREFIX = "clauseguard:report:";
 const HISTORY_KEY = "clauseguard:history";
@@ -7,23 +12,31 @@ const MAX_HISTORY = 20;
 export interface HistoryEntry {
   hash: string;
   preset: ContractPreset;
+  signerRole: SignerRole;
   contractTitle: string;
   overallRiskScore: number;
   verdict: Verdict;
   savedAt: string;
 }
 
-export function cacheKey(hash: string, preset: ContractPreset): string {
-  return `${REPORT_CACHE_PREFIX}${hash}:${preset}`;
+export function cacheKey(
+  hash: string,
+  preset: ContractPreset,
+  signerRole: SignerRole
+): string {
+  return `${REPORT_CACHE_PREFIX}${hash}:${preset}:${signerRole}`;
 }
 
 export function getCachedReport(
   hash: string,
-  preset: ContractPreset
+  preset: ContractPreset,
+  signerRole: SignerRole
 ): ContractAuditReport | null {
   if (typeof window === "undefined") return null;
   try {
-    const raw = window.localStorage.getItem(cacheKey(hash, preset));
+    const raw = window.localStorage.getItem(
+      cacheKey(hash, preset, signerRole)
+    );
     if (!raw) return null;
     const report = JSON.parse(raw) as ContractAuditReport;
     if (!report || typeof report !== "object" || !Array.isArray(report.clauses)) {
@@ -58,20 +71,26 @@ function evictOldestReports(keep: number): void {
   const history = readHistory();
   const removable = history.slice(keep);
   for (const entry of removable) {
-    window.localStorage.removeItem(cacheKey(entry.hash, entry.preset));
+    window.localStorage.removeItem(
+      cacheKey(entry.hash, entry.preset, entry.signerRole)
+    );
   }
 }
 
 export function saveReport(report: ContractAuditReport, hash: string): void {
   if (typeof window === "undefined") return;
   const preset = report.presetUsed;
+  const signerRole = report.signerRoleUsed;
   try {
-    window.localStorage.setItem(cacheKey(hash, preset), JSON.stringify(report));
+    window.localStorage.setItem(
+      cacheKey(hash, preset, signerRole),
+      JSON.stringify(report)
+    );
   } catch {
     evictOldestReports(10);
     try {
       window.localStorage.setItem(
-        cacheKey(hash, preset),
+        cacheKey(hash, preset, signerRole),
         JSON.stringify(report)
       );
     } catch {
@@ -80,11 +99,13 @@ export function saveReport(report: ContractAuditReport, hash: string): void {
   }
 
   const history = readHistory().filter(
-    (entry) => !(entry.hash === hash && entry.preset === preset)
+    (entry) =>
+      !(entry.hash === hash && entry.preset === preset && entry.signerRole === signerRole)
   );
   history.unshift({
     hash,
     preset,
+    signerRole,
     contractTitle: report.contractTitle,
     overallRiskScore: report.overallRiskScore,
     verdict: report.verdict,
@@ -108,13 +129,19 @@ export function getHistory(): HistoryEntry[] {
 
 export function deleteHistoryEntry(
   hash: string,
-  preset: ContractPreset
+  preset: ContractPreset,
+  signerRole: SignerRole
 ): void {
   if (typeof window === "undefined") return;
-  window.localStorage.removeItem(cacheKey(hash, preset));
+  window.localStorage.removeItem(cacheKey(hash, preset, signerRole));
   writeHistory(
     readHistory().filter(
-      (entry) => !(entry.hash === hash && entry.preset === preset)
+      (entry) =>
+        !(
+          entry.hash === hash &&
+          entry.preset === preset &&
+          entry.signerRole === signerRole
+        )
     )
   );
 }

@@ -1,5 +1,6 @@
 import {
   PRESET_LABELS,
+  SIGNER_ROLE_LABELS,
   type ClauseFinding,
   type ContractAuditReport,
   type ContractDiffReport,
@@ -58,6 +59,7 @@ export function reportToMarkdown(report: ContractAuditReport): string {
     `| Contract Title | ${report.contractTitle} |`,
     `| Contract Type | ${report.contractType} |`,
     `| Preset Lens | ${PRESET_LABELS[report.presetUsed]} |`,
+    `| Signing As | ${SIGNER_ROLE_LABELS[report.signerRoleUsed]} |`,
     `| Overall Risk Score | ${report.overallRiskScore}/100 |`,
     `| Verdict | ${report.verdict} |`,
     `| Model Used | ${report.modelUsed} |`,

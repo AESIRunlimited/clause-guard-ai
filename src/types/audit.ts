@@ -21,6 +21,41 @@ export const PRESET_LABELS: Record<ContractPreset, string> = {
   merchant_processing: "Merchant Processing Agreement",
 };
 
+export type SignerRole =
+  | "vendor_consultant"
+  | "client_buyer"
+  | "tenant"
+  | "general";
+
+export const SIGNER_ROLES: SignerRole[] = [
+  "vendor_consultant",
+  "client_buyer",
+  "tenant",
+  "general",
+];
+
+export const SIGNER_ROLE_LABELS: Record<SignerRole, string> = {
+  vendor_consultant: "Vendor / Consultant (you provide services)",
+  client_buyer: "Client / Buyer (you pay & receive)",
+  tenant: "Tenant (you rent the space)",
+  general: "General / Balanced review",
+};
+
+export const SIGNER_ROLE_SHORT_LABELS: Record<SignerRole, string> = {
+  vendor_consultant: "Signing as: Vendor / Consultant",
+  client_buyer: "Signing as: Client / Buyer",
+  tenant: "Signing as: Tenant",
+  general: "Signing as: General",
+};
+
+export const SUGGESTED_SIGNER_ROLES: Record<ContractPreset, SignerRole> = {
+  general: "general",
+  freelancer_msa: "vendor_consultant",
+  lease: "tenant",
+  saas_vendor: "vendor_consultant",
+  merchant_processing: "vendor_consultant",
+};
+
 export const CLAUSE_CATEGORIES = [
   "Liability & Indemnification",
   "Termination & Lock-In",
@@ -64,6 +99,7 @@ export interface ContractAuditReport {
   contractTitle: string;
   contractType: string;
   presetUsed: ContractPreset;
+  signerRoleUsed: SignerRole;
   overallRiskScore: number; // 0-100
   verdict: Verdict;
   executiveSummary: string;
@@ -100,6 +136,7 @@ export interface ContractDiffReport {
   verdict: Verdict;
   overallChange: OverallChange;
   summary: string;
+  signerRoleUsed?: SignerRole;
   revisions: ClauseRevision[];
   newFindings: ClauseFinding[];
   extractedFullText: string; // Revised (v2) full text
@@ -109,11 +146,13 @@ export interface ContractDiffReport {
 
 export type AuditStatus = "idle" | "hashing" | "analyzing" | "done";
 
-export interface AnalyzeRequestBody {
-  text?: string;
+export interface AnalyzeRequestPayload {
+  signerRole: SignerRole;
+  preset: ContractPreset;
+  contractText?: string;
   pdfBase64?: string;
   fileName?: string;
-  preset: ContractPreset;
+  sha256Hash?: string;
 }
 
 export interface AnalyzeResponseBody {
@@ -122,6 +161,7 @@ export interface AnalyzeResponseBody {
 
 export interface DiffRequestBody {
   preset: ContractPreset;
+  signerRole?: SignerRole;
   originalReport: ContractAuditReport;
   revisedText?: string;
   revisedPdfBase64?: string;

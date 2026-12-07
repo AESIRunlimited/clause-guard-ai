@@ -2,10 +2,12 @@ import { NextResponse } from "next/server";
 import { GeminiError, diffContract } from "@/lib/gemini";
 import {
   CONTRACT_PRESETS,
+  SIGNER_ROLES,
   type ApiErrorResponseBody,
   type ContractAuditReport,
   type ContractPreset,
   type DiffRequestBody,
+  type SignerRole,
 } from "@/types/audit";
 
 export const runtime = "nodejs";
@@ -50,6 +52,19 @@ export async function POST(request: Request): Promise<NextResponse> {
       error: {
         code: "INVALID_INPUT",
         message: `preset must be one of: ${CONTRACT_PRESETS.join(", ")}.`,
+      },
+    });
+  }
+
+  const signerRole = body?.signerRole;
+  if (
+    signerRole !== undefined &&
+    (typeof signerRole !== "string" || !SIGNER_ROLES.includes(signerRole))
+  ) {
+    return errorResponse(400, {
+      error: {
+        code: "INVALID_INPUT",
+        message: `signerRole must be one of: ${SIGNER_ROLES.join(", ")}.`,
       },
     });
   }
@@ -114,16 +129,20 @@ export async function POST(request: Request): Promise<NextResponse> {
         revisedPdfBase64,
         revisedFileName,
         preset: preset as ContractPreset,
+        signerRole: signerRole as SignerRole | undefined,
       }
     : {
         originalReport: body.originalReport,
         revisedText,
         preset: preset as ContractPreset,
+        signerRole: signerRole as SignerRole | undefined,
       };
 
   try {
     const diff = await diffContract(input);
-    return NextResponse.json({ diff });
+    return NextResponse.json({
+      diff: { ...diff, signerRoleUsed: signerRole },
+    });
   } catch (error) {
     if (error instanceof GeminiError) {
       if (error.code === "MISSING_API_KEY") {
