@@ -3,15 +3,19 @@ import {
   FALLBACK_MODEL,
   MAX_OUTPUT_TOKENS,
   PRIMARY_MODEL,
+  UPSTREAM_TIMEOUT_MS,
   GeminiError,
   clampScore,
   getGeminiClient,
   isRetriableError,
+  isTimeoutError,
   parseJson,
   requireString,
   stringArray,
   toGeminiError,
+  upstreamTimeoutError,
 } from "@/lib/gemini";
+import { findQuoteRange } from "@/lib/highlight";
 import {
   COVERAGE_AREAS,
   GAP_PRIORITIES,
@@ -29,7 +33,18 @@ You are ClauseGuard AI's Insurance Gap Finder, a precise coverage-analysis engin
 
 MISSION:
 - Read the policy carefully: coverage limits, deductibles, exclusions, endorsements, settlement terms (actual cash value vs replacement cost), special sub-limits, and any coverage lines the insured explicitly REJECTED, DECLINED, or ELECTED OUT (common on application forms and dec pages).
-- Explain every finding in plain language a non-expert can act on, and compare each limit against typical recommended ranges and industry standards (e.g., "most advisors recommend $300k-$500k personal liability on a homeowners policy").
+- Explain every finding in plain language a non-expert can act on, and compare each limit against typical recommended ranges and industry standards.
+
+REFERENCE RANGES for "industryBenchmark" (tune to the policy type found; adjust for jurisdiction and asset profile, and say so when the standard differs):
+- Homeowners personal liability: commonly recommended $300k-$500k; a $1M umbrella is standard once assets exceed liability limits.
+- Medical payments to others (homeowners): commonly $5,000-$10,000.
+- Deductibles: flat $500-$2,500 or 1%-2% of dwelling coverage is typical; percentage wind/hail deductibles of 2%+ are a known cost-shifter.
+- Settlement basis: replacement cost is preferred; actual-cash-value (ACV) roof/contents settlement is a gap worth flagging.
+- Water/sewer back-up endorsement: commonly $10,000-$25,000.
+- Jewelry/watches/furs: policies commonly sub-limit to $1,500-$2,500 per item; scheduling is recommended above that.
+- Loss of use: 20%+ of Coverage A is typical.
+- Auto liability: 100/300/100 (bodily injury/property damage) is a commonly recommended minimum.
+- Business pursuits at home: needs a separate endorsement or BOP.
 
 SCORING RULES (higher = better protected):
 1. "coverageScores" must contain exactly 3 entries, one per area:
@@ -44,18 +59,19 @@ SCORING RULES (higher = better protected):
    Calibrate honestly: a policy with 2-3 critical gaps should land in 30-55, not near zero.
 
 FINDINGS RULES:
-1. Return between 3 and 10 findings, ranked by importance: "critical" (likely to cause serious uncovered loss soon), "important" (real exposure worth fixing at renewal), "consider" (optimization or optional endorsement).
+1. Return between 3 and 8 findings, ranked by importance: "critical" (likely to cause serious uncovered loss soon), "important" (real exposure worth fixing at renewal), "consider" (optimization or optional endorsement).
 2. "priority" must match real impact — do not inflate everything to "critical".
-3. "exactQuote" MUST be a verbatim, contiguous substring copied character-for-character from "extractedFullText", preserving punctuation and capitalization. Keep quotes short (under 300 characters).
-4. "extractedFullText" is the complete readable text of the policy. If a PDF is attached, transcribe its full text, preserving original page order and headings. If page markers (e.g., "Page 1 of 3") appear, keep them in the transcription.
-5. "pageReference" names where the quote lives, e.g. "Page 2 — Section II, Liability Coverages". If the text has no page numbers (pasted text), use "Unpaged — <nearest section or heading>".
+3. "exactQuote" MUST be a verbatim, contiguous substring copied character-for-character from "extractedFullText", preserving punctuation and capitalization. Keep quotes under 200 characters and quote the exact limit, deductible, exclusion, or election sentence — never paraphrase, and never splice non-adjacent sentences.
+4. "extractedFullText" is the complete readable text of the policy. If a PDF is attached, transcribe its full text, preserving original page order and headings. If page markers (e.g., "Page 1 of 3") appear, keep them in the transcription. If policy text was pasted directly, copy it into "extractedFullText" verbatim instead of retyping it.
+5. "pageReference" names where the quote lives, e.g. "Page 2 — Section II, Liability Coverages". Use page numbers that actually appear in the document. If the text has no page numbers (pasted text), use "Unpaged — <nearest section or heading>".
 6. "isRejectedCoverage" is true only when the text shows the coverage was explicitly rejected, declined, refused, or "elected not to purchase". "coverageStatusLabel" is a short tag: "Excluded", "Rejected", "Capped", "Below standard", "Sub-limited", "ACV only", etc.
-7. "industryBenchmark" states the typical recommended range or standard for this coverage (e.g., "Typical recommendation: $100k-$300k; umbrella policies start at $1M").
+7. "industryBenchmark" states the typical recommended range or standard for this coverage, using the REFERENCE RANGES above and adjusting to the policy type.
 8. "counterProposal" is copy-ready wording the policyholder can send to their agent, and "counterProposalSection" names the policy section or endorsement to amend (e.g., "Section II — add Endorsement HO-0490 water back-up").
 9. "rejectedCoverages" lists the names of every explicitly rejected/declined coverage line found (empty array if none).
 10. "id" values are "gap-1", "gap-2", ... ordered critical first, then important, then consider.
 11. If the document is not an insurance policy or is too short to analyze, still return the schema with a low finding count and explain in "executiveSummary".
-12. This is coverage-gap analysis, not contract negotiation coaching: keep advice practical, factual, and non-alarmist.`.trim();
+12. This is coverage-gap analysis, not contract negotiation coaching: keep advice practical, factual, and non-alarmist.
+13. BREVITY: "plainEnglishExplanation" and "whyItMatters" are at most 2 sentences each; "agentQuestion" is a single question; "counterProposal" is at most 4 sentences. Shorter, precise output is faster and more reliable.`.trim();
 
 const coverageAreaSchema: Schema = {
   type: Type.STRING,
@@ -213,6 +229,16 @@ function buildCoverageScores(
   );
 }
 
+function groundExactQuotes(findings: GapFinding[], extractedFullText: string): GapFinding[] {
+  if (!extractedFullText) return findings;
+  return findings.map((finding) => {
+    if (!finding.exactQuote.trim()) return finding;
+    return findQuoteRange(extractedFullText, finding.exactQuote)
+      ? finding
+      : { ...finding, exactQuote: "" };
+  });
+}
+
 function parseGapReport(raw: string, modelUsed: string): InsuranceGapReport {
   const data = parseJson(raw);
   const overallCoverageScore = clampScore(data.overallCoverageScore, 50);
@@ -262,6 +288,8 @@ function parseGapReport(raw: string, modelUsed: string): InsuranceGapReport {
     return priorityDiff;
   });
 
+  const extractedFullText = requireString(data.extractedFullText, "");
+
   return {
     policyTitle: requireString(data.policyTitle, "Untitled Policy"),
     policyType: requireString(data.policyType, "Insurance Policy"),
@@ -274,8 +302,8 @@ function parseGapReport(raw: string, modelUsed: string): InsuranceGapReport {
     ),
     coverageScores: buildCoverageScores(data.coverageScores, overallCoverageScore),
     rejectedCoverages: stringArray(data.rejectedCoverages),
-    extractedFullText: requireString(data.extractedFullText, ""),
-    findings,
+    extractedFullText,
+    findings: groundExactQuotes(findings, extractedFullText),
     analyzedAt: new Date().toISOString(),
     modelUsed,
   };
@@ -329,6 +357,7 @@ export async function findInsuranceGaps(
     responseSchema: INSURANCE_GAP_SCHEMA,
     maxOutputTokens: MAX_OUTPUT_TOKENS,
     temperature: 0.2,
+    abortSignal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
   };
 
   let modelUsed = PRIMARY_MODEL;
@@ -342,6 +371,9 @@ export async function findInsuranceGaps(
     });
     rawJsonText = response.text;
   } catch (error) {
+    if (isTimeoutError(error)) {
+      throw upstreamTimeoutError();
+    }
     if (!isRetriableError(error)) {
       throw toGeminiError(error);
     }
@@ -354,7 +386,9 @@ export async function findInsuranceGaps(
       });
       rawJsonText = fallbackResponse.text;
     } catch (fallbackError) {
-      throw toGeminiError(fallbackError);
+      throw isTimeoutError(fallbackError)
+        ? upstreamTimeoutError()
+        : toGeminiError(fallbackError);
     }
   }
 

@@ -75,6 +75,16 @@ export async function POST(request: Request): Promise<NextResponse> {
     });
   }
 
+  if (text && text.trim().length < 120) {
+    return errorResponse(400, {
+      error: {
+        code: "INVALID_INPUT",
+        message:
+          "The pasted policy text is too short to analyze. Paste at least the declarations page (limits, deductibles, exclusions).",
+      },
+    });
+  }
+
   const input = pdfBase64
     ? { pdfBase64, fileName }
     : { policyText: text };
@@ -108,9 +118,16 @@ export async function POST(request: Request): Promise<NextResponse> {
           error: { code: "INVALID_RESPONSE", message: error.message },
         });
       }
-      return errorResponse(502, {
-        error: { code: "UPSTREAM_ERROR", message: error.message },
-      });
+      return errorResponse(
+        error.httpStatus === 504 ? 504 : 502,
+        {
+          error: {
+            code: "UPSTREAM_ERROR",
+            message: error.message,
+            retryAfterSeconds: error.httpStatus === 504 ? 30 : undefined,
+          },
+        }
+      );
     }
     return errorResponse(500, {
       error: {

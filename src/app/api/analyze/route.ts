@@ -151,9 +151,16 @@ export async function POST(request: Request): Promise<NextResponse> {
           error: { code: "INVALID_RESPONSE", message: error.message },
         });
       }
-      return errorResponse(502, {
-        error: { code: "UPSTREAM_ERROR", message: error.message },
-      });
+      return errorResponse(
+        error.httpStatus === 504 ? 504 : 502,
+        {
+          error: {
+            code: "UPSTREAM_ERROR",
+            message: error.message,
+            retryAfterSeconds: error.httpStatus === 504 ? 30 : undefined,
+          },
+        }
+      );
     }
     return errorResponse(500, {
       error: {

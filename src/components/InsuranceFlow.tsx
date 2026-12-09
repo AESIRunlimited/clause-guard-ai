@@ -17,14 +17,12 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import {
-  type ApiErrorResponseBody,
-  type AuditStatus,
-} from "@/types/audit";
+import { type AuditStatus } from "@/types/audit";
 import {
   type InsuranceGapReport,
   type InsuranceScanResponseBody,
 } from "@/types/insurance";
+import { postJsonApi } from "@/lib/apiClient";
 import { arrayBufferToBase64, sha256Hex } from "@/lib/hash";
 import { SAMPLE_INSURANCE_POLICY } from "@/lib/sampleInsurancePolicy";
 import { scrubPii } from "@/lib/piiScrubber";
@@ -242,67 +240,48 @@ export default function InsuranceFlow() {
       setStage(3);
     }, 5000);
 
-    try {
-      const response = await fetch("/api/insurance", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          policyText: workingText,
-          pdfBase64: pdf?.base64,
-          fileName: pdf?.fileName,
-          sha256Hash: hash,
-        }),
-      });
-      const data: unknown = await response.json();
-
-      if (!response.ok) {
-        const payload = data as ApiErrorResponseBody;
-        const apiError: AppError = {
-          code: payload?.error?.code ?? "UPSTREAM_ERROR",
-          message:
-            payload?.error?.message ??
-            `Insurance gap scan failed with status ${response.status}.`,
-          retryAfterSeconds: payload?.error?.retryAfterSeconds,
-          setupUrl: payload?.error?.setupUrl,
-        };
-        setError(apiError);
-        setStatus("idle");
-        if (apiError.code === "MISSING_API_KEY") {
-          setKeyBanner(apiError.message);
-        } else if (apiError.code === "RATE_LIMITED") {
-          startCooldown(apiError.retryAfterSeconds ?? 60);
-        }
-        return;
+    const result = await postJsonApi<InsuranceScanResponseBody>(
+      "/api/insurance",
+      {
+        policyText: workingText,
+        pdfBase64: pdf?.base64,
+        fileName: pdf?.fileName,
+        sha256Hash: hash,
       }
+    );
 
-      const body = data as InsuranceScanResponseBody;
-      if (!body?.report || !Array.isArray(body.report.findings)) {
-        setError({
-          code: "INVALID_RESPONSE",
-          message:
-            "The server returned an unexpected response. Please retry the gap scan.",
-        });
-        setStatus("idle");
-        return;
+    if (stageTimerRef.current !== null) {
+      window.clearTimeout(stageTimerRef.current);
+      stageTimerRef.current = null;
+    }
+
+    if (!result.ok) {
+      const { code, message, retryAfterSeconds, setupUrl } = result.error;
+      setError({ code, message, retryAfterSeconds, setupUrl });
+      setStatus("idle");
+      if (code === "MISSING_API_KEY") {
+        setKeyBanner(message);
+      } else if (code === "RATE_LIMITED") {
+        startCooldown(retryAfterSeconds ?? 60);
       }
+      return;
+    }
 
-      saveGapReport(body.report, hash);
-      setHistory(getInsuranceHistory());
-      setReport(body.report);
-      setStatus("done");
-    } catch {
+    const body = result.data;
+    if (!body?.report || !Array.isArray(body.report.findings)) {
       setError({
-        code: "NETWORK",
+        code: "INVALID_RESPONSE",
         message:
-          "Network error while contacting /api/insurance. Check your connection and retry.",
+          "The server returned an unexpected response. Please retry the gap scan.",
       });
       setStatus("idle");
-    } finally {
-      if (stageTimerRef.current !== null) {
-        window.clearTimeout(stageTimerRef.current);
-        stageTimerRef.current = null;
-      }
+      return;
     }
+
+    saveGapReport(body.report, hash);
+    setHistory(getInsuranceHistory());
+    setReport(body.report);
+    setStatus("done");
   }, [pdf, scrubEnabled, startCooldown, text]);
 
   const handleHistoryOpen = useCallback((entry: InsuranceHistoryEntry) => {

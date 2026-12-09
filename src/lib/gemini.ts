@@ -19,6 +19,8 @@ export const FALLBACK_MODEL = "gemini-3.1-flash-lite";
 
 export const MAX_OUTPUT_TOKENS = 8192;
 
+export const UPSTREAM_TIMEOUT_MS = 45_000;
+
 export type GeminiErrorCode =
   | "MISSING_API_KEY"
   | "RATE_LIMITED"
@@ -359,12 +361,35 @@ export function toGeminiError(error: unknown): GeminiError {
 }
 
 export function isRetriableError(error: unknown): boolean {
+  if (isTimeoutError(error)) return false;
   const msg = error instanceof Error ? error.message : String(error);
   const status = extractHttpStatus(error);
   return (
     status === 429 ||
     status === 503 ||
     /\b(429|503|RESOURCE_EXHAUSTED|UNAVAILABLE|rate limit|quota)\b/i.test(msg)
+  );
+}
+
+export function isTimeoutError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const candidate = error as { name?: unknown; message?: unknown };
+  if (candidate.name === "TimeoutError" || candidate.name === "AbortError") {
+    return true;
+  }
+  return (
+    typeof candidate.message === "string" &&
+    /operation was aborted|signal is aborted|timed? ?out/i.test(candidate.message)
+  );
+}
+
+export function upstreamTimeoutError(): GeminiError {
+  return new GeminiError(
+    "UPSTREAM_ERROR",
+    `Gemini did not respond within ${Math.round(
+      UPSTREAM_TIMEOUT_MS / 1000
+    )}s. Retry with a smaller document \u2014 for insurance policies, the declarations page alone is enough.`,
+    504
   );
 }
 
@@ -718,6 +743,7 @@ export async function analyzeContract(
     responseSchema: CONTRACT_AUDIT_SCHEMA,
     maxOutputTokens: MAX_OUTPUT_TOKENS,
     temperature: 0.2,
+    abortSignal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
   };
 
   let modelUsed = PRIMARY_MODEL;
@@ -731,6 +757,9 @@ export async function analyzeContract(
     });
     rawJsonText = response.text;
   } catch (error) {
+    if (isTimeoutError(error)) {
+      throw upstreamTimeoutError();
+    }
     if (!isRetriableError(error)) {
       throw toGeminiError(error);
     }
@@ -848,6 +877,7 @@ Verify every original finding against the revised text. Every revision "exactQuo
           responseSchema: diffResponseSchema,
           maxOutputTokens: MAX_OUTPUT_TOKENS,
           temperature: 0.2,
+          abortSignal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
         },
       });
       const raw = response.text;
@@ -860,6 +890,9 @@ Verify every original finding against the revised text. Every revision "exactQuo
       }
       return parseDiffReport(raw, model, originalReport.overallRiskScore);
     } catch (error) {
+      if (isTimeoutError(error)) {
+        throw upstreamTimeoutError();
+      }
       const geminiError = toGeminiError(error);
       if (geminiError.code === "RATE_LIMITED") {
         lastError = geminiError;

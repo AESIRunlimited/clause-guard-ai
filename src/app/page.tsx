@@ -11,7 +11,6 @@ import {
   Umbrella,
 } from "lucide-react";
 import {
-  type ApiErrorResponseBody,
   type AnalyzeResponseBody,
   PRESET_LABELS,
   SIGNER_ROLE_LABELS,
@@ -21,6 +20,7 @@ import {
   type SignerRole,
   SUGGESTED_SIGNER_ROLES,
 } from "@/types/audit";
+import { postJsonApi } from "@/lib/apiClient";
 import { arrayBufferToBase64, sha256Hex } from "@/lib/hash";
 import { SAMPLE_CONTRACT } from "@/lib/sampleContract";
 import { scrubPii } from "@/lib/piiScrubber";
@@ -186,69 +186,47 @@ export default function Home() {
       setStage(3);
     }, 5000);
 
-    try {
-      const response = await fetch("/api/analyze", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          signerRole,
-          preset,
-          contractText: workingText,
-          pdfBase64: pdf?.base64,
-          fileName: pdf?.fileName,
-          sha256Hash: hash,
-        }),
-      });
-      const data: unknown = await response.json();
+    const result = await postJsonApi<AnalyzeResponseBody>("/api/analyze", {
+      signerRole,
+      preset,
+      contractText: workingText,
+      pdfBase64: pdf?.base64,
+      fileName: pdf?.fileName,
+      sha256Hash: hash,
+    });
 
-      if (!response.ok) {
-        const payload = data as ApiErrorResponseBody;
-        const apiError: AppError = {
-          code: payload?.error?.code ?? "UPSTREAM_ERROR",
-          message:
-            payload?.error?.message ??
-            `Analysis failed with status ${response.status}.`,
-          retryAfterSeconds: payload?.error?.retryAfterSeconds,
-          setupUrl: payload?.error?.setupUrl,
-        };
-        setError(apiError);
-        setStatus("idle");
-        if (apiError.code === "MISSING_API_KEY") {
-          setKeyBanner(apiError.message);
-        } else if (apiError.code === "RATE_LIMITED") {
-          startCooldown(apiError.retryAfterSeconds ?? 60);
-        }
-        return;
+    if (stageTimerRef.current !== null) {
+      window.clearTimeout(stageTimerRef.current);
+      stageTimerRef.current = null;
+    }
+
+    if (!result.ok) {
+      const { code, message, retryAfterSeconds, setupUrl } = result.error;
+      setError({ code, message, retryAfterSeconds, setupUrl });
+      setStatus("idle");
+      if (code === "MISSING_API_KEY") {
+        setKeyBanner(message);
+      } else if (code === "RATE_LIMITED") {
+        startCooldown(retryAfterSeconds ?? 60);
       }
+      return;
+    }
 
-      const body = data as AnalyzeResponseBody;
-      if (!body?.report || !Array.isArray(body.report.clauses)) {
-        setError({
-          code: "INVALID_RESPONSE",
-          message:
-            "The server returned an unexpected response. Please retry the audit.",
-        });
-        setStatus("idle");
-        return;
-      }
-
-      saveReport(body.report, hash);
-      setHistory(getHistory());
-      setReport(body.report);
-      setStatus("done");
-    } catch {
+    const body = result.data;
+    if (!body?.report || !Array.isArray(body.report.clauses)) {
       setError({
-        code: "NETWORK",
+        code: "INVALID_RESPONSE",
         message:
-          "Network error while contacting /api/analyze. Check your connection and retry.",
+          "The server returned an unexpected response. Please retry the audit.",
       });
       setStatus("idle");
-    } finally {
-      if (stageTimerRef.current !== null) {
-        window.clearTimeout(stageTimerRef.current);
-        stageTimerRef.current = null;
-      }
+      return;
     }
+
+    saveReport(body.report, hash);
+    setHistory(getHistory());
+    setReport(body.report);
+    setStatus("done");
   }, [pdf, preset, signerRole, scrubEnabled, startCooldown, text]);
 
   const handleHistoryOpen = useCallback(

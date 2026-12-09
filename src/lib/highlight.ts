@@ -38,6 +38,13 @@ function normalizeWithMap(
   return { normalized, map };
 }
 
+export function findQuoteRange(
+  fullText: string,
+  quote: string
+): { start: number; end: number } | null {
+  return findRange(fullText, quote);
+}
+
 function findRange(
   fullText: string,
   quote: string
