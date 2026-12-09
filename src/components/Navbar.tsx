@@ -16,7 +16,7 @@ export default function Navbar() {
               ClauseGuard <span className="text-[#00E5FF]">AI</span>
             </span>
             <span className="text-[11px] text-[#A1A1AA]">
-              Contract &amp; fine-print risk analyzer
+              Contract &amp; insurance policy risk analyzer
             </span>
           </span>
         </Link>

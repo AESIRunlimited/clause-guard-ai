@@ -3,10 +3,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ExternalLink,
+  FileSignature,
   History,
   KeyRound,
   Sparkles,
   Trash2,
+  Umbrella,
 } from "lucide-react";
 import {
   type ApiErrorResponseBody,
@@ -32,6 +34,7 @@ import {
 import UploadZone from "@/components/UploadZone";
 import AuditWorkspace from "@/components/AuditWorkspace";
 import DiffModal from "@/components/DiffModal";
+import InsuranceFlow from "@/components/InsuranceFlow";
 import { verdictBadgeClass } from "@/lib/severity";
 
 interface PdfSource {
@@ -66,6 +69,7 @@ export default function Home() {
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [diffOpen, setDiffOpen] = useState(false);
+  const [mode, setMode] = useState<"contracts" | "insurance">("contracts");
   const stageTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -273,9 +277,50 @@ export default function Home() {
     setHistory(getHistory());
   }, []);
 
+  const handleModeChange = useCallback((next: "contracts" | "insurance") => {
+    setMode(next);
+    if (next === "insurance") {
+      setDiffOpen(false);
+    }
+    window.scrollTo({ top: 0 });
+  }, []);
+
   return (
     <div className="space-y-8">
-      {status !== "done" || !report ? (
+      <div className="flex justify-center">
+        <div className="flex w-full max-w-md gap-1 rounded-xl border border-[#27272A] bg-[#09090B] p-1">
+          <button
+            type="button"
+            onClick={() => handleModeChange("contracts")}
+            aria-pressed={mode === "contracts"}
+            className={`flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-medium transition ${
+              mode === "contracts"
+                ? "bg-black text-[#00E5FF] shadow-[inset_0_0_0_1px_rgba(0,229,255,0.6),0_0_16px_rgba(0,229,255,0.15)]"
+                : "text-[#A1A1AA] hover:text-[#FAFAFA]"
+            }`}
+          >
+            <FileSignature className="h-4 w-4" />
+            Contracts
+          </button>
+          <button
+            type="button"
+            onClick={() => handleModeChange("insurance")}
+            aria-pressed={mode === "insurance"}
+            className={`flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-medium transition ${
+              mode === "insurance"
+                ? "bg-black text-[#00E5FF] shadow-[inset_0_0_0_1px_rgba(0,229,255,0.6),0_0_16px_rgba(0,229,255,0.15)]"
+                : "text-[#A1A1AA] hover:text-[#FAFAFA]"
+            }`}
+          >
+            <Umbrella className="h-4 w-4" />
+            Insurance
+          </button>
+        </div>
+      </div>
+
+      {mode === "insurance" ? (
+        <InsuranceFlow />
+      ) : status !== "done" || !report ? (
         <>
           <section className="pt-4 text-center sm:pt-8">
             <span className="inline-flex items-center gap-2 rounded-full border border-[#00E5FF]/30 bg-[#00E5FF]/5 px-3 py-1 text-[11px] font-medium text-[#00E5FF]">
@@ -468,7 +513,7 @@ export default function Home() {
         />
       )}
 
-      {diffOpen && report && (
+      {diffOpen && report && mode === "contracts" && (
         <DiffModal report={report} onClose={() => setDiffOpen(false)} />
       )}
     </div>

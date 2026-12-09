@@ -1,8 +1,12 @@
-import type { ClauseFinding } from "@/types/audit";
+export interface HighlightItem {
+  id: string;
+  exactQuote: string;
+}
 
 export interface TextSegment {
   text: string;
   clauseId: string | null;
+  findingId: string | null;
 }
 
 interface MatchRange {
@@ -64,16 +68,16 @@ function findRange(
 
 export function buildHighlightedSegments(
   fullText: string,
-  clauses: ClauseFinding[]
+  items: HighlightItem[]
 ): TextSegment[] {
   if (!fullText) return [];
 
   const ranges: MatchRange[] = [];
-  for (const clause of clauses) {
-    if (!clause.exactQuote) continue;
-    const range = findRange(fullText, clause.exactQuote);
+  for (const item of items) {
+    if (!item.exactQuote) continue;
+    const range = findRange(fullText, item.exactQuote);
     if (range) {
-      ranges.push({ ...range, clauseId: clause.id });
+      ranges.push({ ...range, clauseId: item.id });
     }
   }
 
@@ -98,6 +102,7 @@ export function buildHighlightedSegments(
       segments.push({
         text: fullText.slice(cursor, range.start),
         clauseId: null,
+        findingId: null,
       });
     }
     const end = Math.min(range.end, fullText.length);
@@ -105,12 +110,13 @@ export function buildHighlightedSegments(
       segments.push({
         text: fullText.slice(range.start, end),
         clauseId: range.clauseId,
+        findingId: range.clauseId,
       });
       cursor = end;
     }
   }
   if (cursor < fullText.length) {
-    segments.push({ text: fullText.slice(cursor), clauseId: null });
+    segments.push({ text: fullText.slice(cursor), clauseId: null, findingId: null });
   }
   return segments;
 }

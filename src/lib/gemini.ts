@@ -76,7 +76,7 @@ export function normalizeContractPreset(preset?: string): ContractPreset {
   return "general";
 }
 
-function getGeminiClient(): GoogleGenAI {
+export function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     throw new GeminiError(
@@ -334,7 +334,7 @@ function extractRetryAfterSeconds(error: unknown): number | undefined {
   return undefined;
 }
 
-function toGeminiError(error: unknown): GeminiError {
+export function toGeminiError(error: unknown): GeminiError {
   if (error instanceof GeminiError) return error;
   const status = extractHttpStatus(error);
   const rawMessage =
@@ -358,7 +358,7 @@ function toGeminiError(error: unknown): GeminiError {
   );
 }
 
-function isRetriableError(error: unknown): boolean {
+export function isRetriableError(error: unknown): boolean {
   const msg = error instanceof Error ? error.message : String(error);
   const status = extractHttpStatus(error);
   return (
@@ -368,7 +368,7 @@ function isRetriableError(error: unknown): boolean {
   );
 }
 
-function clampScore(value: unknown, fallback: number): number {
+export function clampScore(value: unknown, fallback: number): number {
   const num = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(num)) return fallback;
   return Math.min(100, Math.max(0, Math.round(num)));
@@ -411,18 +411,18 @@ function coerceRevisionStatus(value: unknown): RevisionStatus {
   return "unresolved";
 }
 
-function requireString(value: unknown, fallback: string): string {
+export function requireString(value: unknown, fallback: string): string {
   return typeof value === "string" && value.trim().length > 0
     ? value
     : fallback;
 }
 
-function stringArray(value: unknown): string[] {
+export function stringArray(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.filter((item): item is string => typeof item === "string");
 }
 
-function parseJson(raw: string): Record<string, unknown> {
+export function parseJson(raw: string): Record<string, unknown> {
   let payload = raw.trim();
   if (payload.startsWith("```")) {
     payload = payload

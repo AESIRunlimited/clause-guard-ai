@@ -1,4 +1,5 @@
 import type { Severity, Verdict } from "@/types/audit";
+import type { GapPriority, GapVerdict } from "@/types/insurance";
 
 export interface SeverityTheme {
   text: string;
@@ -49,6 +50,29 @@ export function verdictBadgeClass(verdict: Verdict): string {
     case "GENERALLY SAFE":
       return "bg-[#00F5D4]/10 border border-[#00F5D4]/40 text-[#00F5D4]";
   }
+}
+
+export function priorityToSeverity(priority: GapPriority): Severity {
+  if (priority === "critical") return "high";
+  if (priority === "important") return "moderate";
+  return "safe";
+}
+
+export function gapVerdictBadgeClass(verdict: GapVerdict): string {
+  switch (verdict) {
+    case "SIGNIFICANT GAPS":
+      return "bg-[#FF2A5F]/10 border border-[#FF2A5F]/40 text-[#FF2A5F]";
+    case "MODERATE GAPS":
+      return "bg-[#FFB800]/10 border border-[#FFB800]/40 text-[#FFB800]";
+    case "WELL COVERED":
+      return "bg-[#00F5D4]/10 border border-[#00F5D4]/40 text-[#00F5D4]";
+  }
+}
+
+export function coverageScoreColor(score: number): string {
+  if (score >= 75) return "#00F5D4";
+  if (score >= 50) return "#FFB800";
+  return "#FF2A5F";
 }
 
 export function scoreColorClass(score: number): string {

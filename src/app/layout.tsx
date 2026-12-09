@@ -17,9 +17,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "ClauseGuard AI — Contract & Fine-Print Risk Analyzer",
+  title: "ClauseGuard AI — Contract & Insurance Policy Risk Analyzer",
   description:
-    "AI-powered contract risk analysis: detect predatory clauses, hidden fees, auto-renewal lock-ins, and liability traps before you sign. Powered by free-tier Gemini.",
+    "AI-powered contract risk analysis and insurance gap finder: detect predatory clauses, hidden fees, auto-renewal lock-ins, liability traps, and coverage gaps before they cost you. Powered by free-tier Gemini.",
 };
 
 export default function RootLayout({
