@@ -6,7 +6,7 @@ AI-powered contract risk analyzer and insurance gap finder. Detect predatory cla
 
 - **Next.js 15 (App Router) + React 19 + TypeScript (strict)**
 - **Tailwind CSS v4** — pure OLED `#000000` theme with neon severity accents
-- **OpenRouter free models** — runtime model discovery with automatic cycling across up to 5 free-tier models on rate limits / transient errors
+- **OpenRouter models** — runtime model discovery with automatic cycling across up to 5 free-tier models on rate limits / transient errors
 - **`pdfjs-dist`** — browser-side PDF text extraction (no server-side PDF parser, no native binaries)
 - **`lucide-react`** icons
 - Client-side `SHA-256` (Web Crypto) + `localStorage` report cache & history (keyed by `sha256Hash:preset`, capped at 20 audits)
@@ -29,7 +29,7 @@ npm run dev
 - **Browser-side PDF processing** — PDFs are parsed in the browser with pdf.js (`/pdf.worker.min.mjs`); only extracted text is sent to the server. Scanned/image PDFs are detected with a clear error advising OCR or paste.
 - **Zero-retention processing** — nothing is written to disk; raw PDF bytes never leave the browser.
 - **Client-side PII scrubber** — optional pre-flight redaction of emails, phone numbers, SSNs/EINs, and street addresses in the browser before anything leaves the machine.
-- **Free-model cycling** — the server discovers currently available `:free` OpenRouter models at runtime and cycles through them on `429`/`502`/`503`, with a visible cooldown countdown when the whole pool is throttled.
+- **Model cycling** — the server discovers currently available `:free` OpenRouter models at runtime and cycles through them on `429`/`502`/`503`, with a visible cooldown countdown when the whole pool is throttled.
 - **Split-screen workspace** — Document Inspector with verbatim clause highlighting (exact substring match with normalized-whitespace fallback) linked to an interactive risk & redline feed with severity filters.
 - **Contract Diff Mode** — paste/upload a revised (v2) contract to verify per-clause whether flagged issues were fixed, worsened, or replaced with new risks.
 - **Export** — Markdown and JSON report downloads with an executive summary table and legal disclaimer.

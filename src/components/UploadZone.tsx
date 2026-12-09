@@ -29,7 +29,7 @@ export const MAX_PDF_BYTES = 10 * 1024 * 1024;
 
 const STAGES = [
   "Scrubbing & hashing document...",
-  "Auditing clauses with free OpenRouter models...",
+  "Auditing clauses with OpenRouter models...",
   "Generating counter-proposals...",
 ];
 
@@ -420,7 +420,7 @@ export default function UploadZone({
           </span>
           <span className="flex items-center gap-1">
             <Sparkles className="h-3 w-3 text-[#B537F2]" />
-            OpenRouter Free Models
+            OpenRouter
           </span>
         </div>
       </div>

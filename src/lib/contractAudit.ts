@@ -15,7 +15,7 @@ import {
 import { chatCompletionJson, OpenRouterError } from "@/lib/openrouter";
 import { findQuoteRange } from "@/lib/highlight";
 
-export const MODEL_POOL_LABEL = "free OpenRouter models";
+export const MODEL_POOL_LABEL = "OpenRouter models";
 
 const VALID_ROLES: SignerRole[] = [
   "vendor_consultant",

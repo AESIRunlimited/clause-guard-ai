@@ -238,14 +238,14 @@ async function attemptChatCompletion(
         : 60;
       throw new OpenRouterError(
         "RATE_LIMITED",
-        `Free model ${options.model} is rate limited or unavailable (HTTP ${status}): ${detail}`,
+        `OpenRouter model ${options.model} is rate limited or unavailable (HTTP ${status}): ${detail}`,
         status,
         retryAfterSeconds
       );
     }
     throw new OpenRouterError(
       "UPSTREAM_ERROR",
-      `Free model ${options.model} rejected the request (HTTP ${status}): ${detail}`,
+      `OpenRouter model ${options.model} rejected the request (HTTP ${status}): ${detail}`,
       status
     );
   }
@@ -254,7 +254,7 @@ async function attemptChatCompletion(
   if (typeof content !== "string" || content.trim().length === 0) {
     throw new OpenRouterError(
       "INVALID_RESPONSE",
-      `Free model ${options.model} returned an empty response (it may have spent its whole token budget on hidden reasoning). Retrying with another free model.`,
+      `OpenRouter model ${options.model} returned an empty response (it may have spent its whole token budget on hidden reasoning). Retrying with another model.`,
       502
     );
   }
@@ -341,7 +341,7 @@ export async function chatCompletionJson(options: ChatJsonOptions): Promise<{
         ) {
           lastError = new OpenRouterError(
             "RATE_LIMITED",
-            `Free model ${model} timed out after ${Math.round(timeoutMs / 1000)}s.`,
+            `OpenRouter model ${model} timed out after ${Math.round(timeoutMs / 1000)}s.`,
             504,
             30
           );
@@ -350,7 +350,7 @@ export async function chatCompletionJson(options: ChatJsonOptions): Promise<{
         }
         lastError = new OpenRouterError(
           "UPSTREAM_ERROR",
-          `Free model ${model} request failed: ${
+          `OpenRouter model ${model} request failed: ${
             error instanceof Error ? error.message : "unknown error"
           }`,
           502
@@ -363,7 +363,7 @@ export async function chatCompletionJson(options: ChatJsonOptions): Promise<{
   if (sawRateLimit) {
     throw new OpenRouterError(
       "RATE_LIMITED",
-      "Every free OpenRouter model in the pool is rate limited or cooling down right now. Wait for the cooldown and scan again — the pool refreshes continuously.",
+      "Every OpenRouter model in the pool is rate limited or cooling down right now. Wait for the cooldown and scan again — the pool refreshes continuously.",
       429,
       worstRetryAfter,
       OPENROUTER_KEYS_URL
@@ -374,7 +374,7 @@ export async function chatCompletionJson(options: ChatJsonOptions): Promise<{
     lastError ??
     new OpenRouterError(
       "UPSTREAM_ERROR",
-      "No free OpenRouter models were available to complete the request. Please retry.",
+      "No OpenRouter models were available to complete the request. Please retry.",
       502,
       30,
       OPENROUTER_KEYS_URL

@@ -98,7 +98,7 @@ export async function POST(request: Request): Promise<NextResponse> {
           error: {
             code: "RATE_LIMITED",
             message:
-              "Every free OpenRouter model is rate limited right now. Wait for the cooldown and scan again.",
+              "Every OpenRouter model is rate limited right now. Wait for the cooldown and scan again.",
             retryAfterSeconds: error.retryAfterSeconds ?? 60,
           },
         });

@@ -57,7 +57,7 @@ const SETUP_URL = "https://openrouter.ai/keys";
 
 const STAGES = [
   "Scrubbing & hashing policy...",
-  "Reading declaration pages with free OpenRouter models...",
+  "Reading declaration pages with OpenRouter models...",
   "Comparing coverage against recommended ranges...",
 ];
 
@@ -334,7 +334,7 @@ export default function InsuranceFlow() {
               <KeyRound className="mt-0.5 h-5 w-5 shrink-0 text-[#FFB800]" />
               <div className="space-y-2">
                 <h2 className="text-sm font-semibold text-[#FFB800]">
-                  Set up your free OpenRouter API key to run gap scans
+                  Set up your OpenRouter API key to run gap scans
                 </h2>
                 <ol className="list-decimal space-y-1 pl-4 text-xs leading-relaxed text-[#D4D4D8]">
                   <li>
@@ -621,7 +621,7 @@ export default function InsuranceFlow() {
             </span>
             <span className="flex items-center gap-1">
               <Sparkles className="h-3 w-3 text-[#B537F2]" />
-              OpenRouter Free Models
+              OpenRouter
             </span>
           </div>
         </div>

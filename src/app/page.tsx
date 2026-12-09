@@ -332,7 +332,7 @@ export default function Home() {
                   <KeyRound className="mt-0.5 h-5 w-5 shrink-0 text-[#FFB800]" />
                   <div className="space-y-2">
                     <h2 className="text-sm font-semibold text-[#FFB800]">
-                      Set up your free OpenRouter API key to run audits
+                      Set up your OpenRouter API key to run audits
                     </h2>
                     <ol className="list-decimal space-y-1 pl-4 text-xs leading-relaxed text-[#D4D4D8]">
                       <li>
