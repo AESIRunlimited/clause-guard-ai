@@ -2,10 +2,10 @@ export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 export const OPENROUTER_KEYS_URL = "https://openrouter.ai/keys";
 
 export const MAX_OUTPUT_TOKENS = 8192;
-export const UPSTREAM_TIMEOUT_MS = 45_000;
+export const UPSTREAM_TIMEOUT_MS = 25_000;
 export const TOTAL_DEADLINE_MS = 55_000;
 export const MODEL_LIST_CACHE_MS = 10 * 60 * 1000;
-export const MAX_MODEL_ATTEMPTS = 5;
+export const MAX_MODEL_ATTEMPTS = 10;
 
 const PREFERRED_FAMILIES = [
   "deepseek",
@@ -291,6 +291,7 @@ export async function chatCompletionJson(options: ChatJsonOptions): Promise<{
   const modelIds = await resolveModelCycle(apiKey);
 
   let sawRateLimit = false;
+  let sawTimeout = false;
   let worstRetryAfter = 60;
   let lastError: OpenRouterError | null = null;
 
@@ -340,12 +341,12 @@ export async function chatCompletionJson(options: ChatJsonOptions): Promise<{
           (error.name === "TimeoutError" || error.name === "AbortError")
         ) {
           lastError = new OpenRouterError(
-            "RATE_LIMITED",
+            "UPSTREAM_ERROR",
             `OpenRouter model ${model} timed out after ${Math.round(timeoutMs / 1000)}s.`,
             504,
             30
           );
-          sawRateLimit = true;
+          sawTimeout = true;
           break;
         }
         lastError = new OpenRouterError(
@@ -363,9 +364,19 @@ export async function chatCompletionJson(options: ChatJsonOptions): Promise<{
   if (sawRateLimit) {
     throw new OpenRouterError(
       "RATE_LIMITED",
-      "Every OpenRouter model in the pool is rate limited or cooling down right now. Wait for the cooldown and scan again — the pool refreshes continuously.",
+      "Every OpenRouter model in the pool is rate limited right now. Wait for the cooldown and scan again — the pool refreshes continuously.",
       429,
       worstRetryAfter,
+      OPENROUTER_KEYS_URL
+    );
+  }
+
+  if (sawTimeout) {
+    throw new OpenRouterError(
+      "UPSTREAM_ERROR",
+      "The OpenRouter models kept timing out under load. Tap scan again — a different model pool is usually picked on retry.",
+      504,
+      30,
       OPENROUTER_KEYS_URL
     );
   }
