@@ -1,4 +1,3 @@
-import { GoogleGenAI, Type, type Part, type Schema } from "@google/genai";
 import {
   CLAUSE_CATEGORIES,
   VERDICTS,
@@ -13,41 +12,10 @@ import {
   type SignerRole,
   type Verdict,
 } from "@/types/audit";
+import { chatCompletionJson, OpenRouterError } from "@/lib/openrouter";
+import { findQuoteRange } from "@/lib/highlight";
 
-export const PRIMARY_MODEL = "gemini-3.8-flash";
-export const FALLBACK_MODEL = "gemini-3.1-flash-lite";
-
-export const MAX_OUTPUT_TOKENS = 8192;
-
-export const UPSTREAM_TIMEOUT_MS = 45_000;
-
-export type GeminiErrorCode =
-  | "MISSING_API_KEY"
-  | "RATE_LIMITED"
-  | "UPSTREAM_ERROR"
-  | "INVALID_RESPONSE";
-
-export class GeminiError extends Error {
-  readonly code: GeminiErrorCode;
-  readonly httpStatus: number;
-  readonly retryAfterSeconds?: number;
-  readonly setupUrl?: string;
-
-  constructor(
-    code: GeminiErrorCode,
-    message: string,
-    httpStatus: number,
-    retryAfterSeconds?: number,
-    setupUrl?: string
-  ) {
-    super(message);
-    this.name = "GeminiError";
-    this.code = code;
-    this.httpStatus = httpStatus;
-    this.retryAfterSeconds = retryAfterSeconds;
-    this.setupUrl = setupUrl;
-  }
-}
+export const MODEL_POOL_LABEL = "free OpenRouter models";
 
 const VALID_ROLES: SignerRole[] = [
   "vendor_consultant",
@@ -78,20 +46,6 @@ export function normalizeContractPreset(preset?: string): ContractPreset {
   return "general";
 }
 
-export function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
-    throw new GeminiError(
-      "MISSING_API_KEY",
-      "GEMINI_API_KEY is not configured on the server. Add it to .env.local and restart the dev server.",
-      500,
-      undefined,
-      "https://aistudio.google.com/apikey"
-    );
-  }
-  return new GoogleGenAI({ apiKey });
-}
-
 function getRolePerspectivePrompt(role: SignerRole): string {
   switch (role) {
     case "vendor_consultant":
@@ -99,7 +53,7 @@ function getRolePerspectivePrompt(role: SignerRole): string {
 SIGNER ROLE: VENDOR / CONSULTANT / SERVICE PROVIDER (delivering services, software, or work product).
 - Evaluate every clause from the perspective of the party performing the work and getting paid.
 - HIGH RISK (70-100): Forced assignment or forfeiture of pre-existing Background IP, reusable code libraries, templates, or internal tools; mandatory deletion of the provider's own tools/repos; uncapped liability or broad one-sided indemnification; Net-60/90+ payment terms or punitive holdbacks; unilateral termination for convenience with zero payment for work-in-progress or sunk costs; overly broad post-termination non-competes.
-- LIABILITY CAPS: A mutual cap tied to fees paid (e.g., 12 months of fees) generally protects the service provider—do NOT flag a mutual fee cap as harmful merely because a third party might claim more unless an uncapped carve-out creates uninsurable exposure.
+- LIABILITY CAPS: A mutual cap tied to fees paid (e.g., 12 months of fees) generally protects the service provider\u2014do NOT flag a mutual fee cap as harmful merely because a third party might claim more unless an uncapped carve-out creates uninsurable exposure.
 - SAFE (0-30): Mutual confidentiality, mutual 15-30 day termination for convenience with payment for completed/prorated work, objective acceptance criteria (e.g., deemed acceptance after a review window), Net-15/30 payment terms, and fair mutual terms.`.trim();
 
     case "client_buyer":
@@ -138,6 +92,122 @@ function getPresetFocusPrompt(preset: ContractPreset): string {
   }
 }
 
+const AUDIT_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  required: [
+    "contractTitle",
+    "contractType",
+    "overallRiskScore",
+    "verdict",
+    "executiveSummary",
+    "topRedFlags",
+    "missingProtections",
+    "extractedFullText",
+    "clauses",
+  ],
+  properties: {
+    contractTitle: { type: "string" },
+    contractType: { type: "string" },
+    overallRiskScore: { type: "integer", minimum: 0, maximum: 100 },
+    verdict: { type: "string", enum: [...VERDICTS] },
+    executiveSummary: { type: "string" },
+    topRedFlags: { type: "array", items: { type: "string" } },
+    missingProtections: { type: "array", items: { type: "string" } },
+    extractedFullText: { type: "string" },
+    clauses: {
+      type: "array",
+      items: {
+        type: "object",
+        required: [
+          "id",
+          "clauseTitle",
+          "category",
+          "severity",
+          "riskScore",
+          "exactQuote",
+          "plainEnglishExplanation",
+          "worstCaseScenario",
+          "counterProposalRedline",
+          "negotiationTip",
+        ],
+        properties: {
+          id: { type: "string" },
+          clauseTitle: { type: "string" },
+          category: { type: "string", enum: [...CLAUSE_CATEGORIES] },
+          severity: { type: "string", enum: ["high", "moderate", "safe"] },
+          riskScore: { type: "integer", minimum: 0, maximum: 100 },
+          exactQuote: { type: "string" },
+          plainEnglishExplanation: { type: "string" },
+          worstCaseScenario: { type: "string" },
+          counterProposalRedline: { type: "string" },
+          negotiationTip: { type: "string" },
+        },
+      },
+    },
+  },
+};
+
+const DIFF_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  required: [
+    "overallRiskScore",
+    "verdict",
+    "overallChange",
+    "summary",
+    "revisions",
+    "newFindings",
+    "extractedFullText",
+  ],
+  properties: {
+    overallRiskScore: { type: "integer", minimum: 0, maximum: 100 },
+    verdict: { type: "string", enum: [...VERDICTS] },
+    overallChange: {
+      type: "string",
+      enum: ["improved", "unchanged", "worsened"],
+    },
+    summary: { type: "string" },
+    revisions: {
+      type: "array",
+      items: {
+        type: "object",
+        required: [
+          "originalFindingId",
+          "originalClauseTitle",
+          "status",
+          "severity",
+          "riskScore",
+          "exactQuote",
+          "explanation",
+          "recommendation",
+        ],
+        properties: {
+          originalFindingId: { type: "string" },
+          originalClauseTitle: { type: "string" },
+          status: {
+            type: "string",
+            enum: ["fixed", "partially_fixed", "unresolved", "worsened", "removed"],
+          },
+          severity: { type: "string", enum: ["high", "moderate", "safe"] },
+          riskScore: { type: "integer", minimum: 0, maximum: 100 },
+          exactQuote: { type: "string" },
+          explanation: { type: "string" },
+          recommendation: { type: "string" },
+        },
+      },
+    },
+    newFindings: {
+      type: "array",
+      items: (AUDIT_SCHEMA.properties as Record<string, unknown>).clauses
+        ? (
+            (AUDIT_SCHEMA.properties as Record<string, { items?: unknown }>)
+              .clauses as { items?: unknown }
+          ).items
+        : {},
+    },
+    extractedFullText: { type: "string" },
+  },
+};
+
 export function buildSystemInstruction(
   role: SignerRole,
   preset: ContractPreset
@@ -160,238 +230,36 @@ SCORING & SEVERITY RULES:
    - If there is 1 high-risk clause in an otherwise balanced contract, keep "overallRiskScore" in 45-66 ("NEGOTIATE BEFORE SIGNING") unless there are multiple high-risk clauses or pervasive predatory terms.
    - If there are 2 or more distinct high-risk clauses across separate categories, set "overallRiskScore" in 70-95 ("DO NOT SIGN AS-IS").
 3. VERBATIM QUOTE GROUNDING:
-   - Set "extractedFullText" to the full contract text (if a PDF is provided, transcribe/extract its full text cleanly, preserving original section numbering).
+   - Set "extractedFullText" to the full contract text provided, copied verbatim \u2014 do not retype, summarize, or reformat it.
    - Every "exactQuote" MUST be an exact, contiguous substring found verbatim inside "extractedFullText", preserving punctuation and casing.
 4. OUTPUT MECHANICS:
    - Flag between 3 and 12 clause findings; do not invent findings not supported by the text.
    - "id" values must be "clause-1", "clause-2", ... in document order.
    - If the contract is too short or malformed to audit, still return the schema with a low clause count and explain why in "executiveSummary".
-5. Keep "counterProposalRedline" concise, practical, and ready to paste into a negotiation.`.trim();
+5. Keep "counterProposalRedline" concise, practical, and ready to paste into a negotiation.
+
+OUTPUT FORMAT \u2014 return ONLY one valid JSON object matching this JSON Schema, with no markdown fences and no commentary:
+
+${JSON.stringify(AUDIT_SCHEMA, null, 2)}`.trim();
 }
 
-const DIFF_SYSTEM_INSTRUCTION = `You are ClauseGuard AI's revision verifier. You receive the full text of a REVISED contract (v2) plus the clause findings from a previous audit of the original (v1). Your job is to determine, clause by clause, whether the counterparty actually fixed each flagged clause, left it unresolved, made it worse, or deleted it entirely — and whether the revision smuggled in NEW predatory language.
+const DIFF_SYSTEM_INSTRUCTION = `You are ClauseGuard AI's revision verifier. You receive the full text of a REVISED contract (v2) plus the clause findings from a previous audit of the original (v1). Your job is to determine, clause by clause, whether the counterparty actually fixed each flagged clause, left it unresolved, made it worse, or deleted it entirely \u2014 and whether the revision smuggled in NEW predatory language.
 
 OUTPUT RULES:
-1. Return ONLY valid JSON matching the provided response schema. No markdown fences, no commentary.
-2. "extractedFullText" MUST contain the complete readable text of the revised contract. If a PDF document part is supplied, transcribe its full text.
+1. Return ONLY valid JSON matching the JSON Schema at the end of this instruction. No markdown fences, no commentary.
+2. "extractedFullText" MUST contain the complete readable text of the revised contract, copied verbatim from the provided text \u2014 do not retype or summarize it.
 3. Every revision's "exactQuote" MUST be a verbatim, contiguous substring copied character-for-character from "extractedFullText" (the revised text), preserving punctuation and capitalization exactly. If a clause was removed and no replacement exists, use the closest adjacent sentence and say so in "explanation".
 4. Every original finding id must appear exactly once in "revisions". "originalFindingId" must match the provided id values ("clause-1", "clause-2", ...).
 5. status values: "fixed" (predatory term genuinely removed or neutralized), "partially_fixed" (improved but residual risk), "unresolved" (substantively unchanged), "worsened" (terms got harsher), "removed" (clause deleted; judge the net effect in "explanation").
-6. "newFindings" contains only genuinely NEW predatory or risky clauses introduced in v2 that map to no original finding, using the same ClauseFinding shape (ids "new-1", "new-2", ... and verbatim exactQuote from the revised text).
+6. "newFindings" contains only genuinely NEW predatory or risky clauses introduced in v2 that map to no original finding, using the same clause shape (ids "new-1", "new-2", ... and verbatim exactQuote from the revised text).
 7. "overallRiskScore" is the revised document's 0-100 risk score. Verdict mapping: 69-100 => "DO NOT SIGN AS-IS", 35-69 => "NEGOTIATE BEFORE SIGNING", 0-34 => "GENERALLY SAFE". "overallChange" compares it against the original overall risk score provided in the prompt.
-8. Severity rules: "high" = riskScore 70-100, "moderate" = 35-69, "safe" = 0-34.`;
+8. Severity rules: "high" = riskScore 70-100, "moderate" = 35-69, "safe" = 0-34.
+
+OUTPUT FORMAT \u2014 return ONLY one valid JSON object matching this JSON Schema, with no markdown fences and no commentary:
+
+${JSON.stringify(DIFF_SCHEMA, null, 2)}`;
 
 const SEVERITIES: Severity[] = ["high", "moderate", "safe"];
-
-const severitySchema: Schema = {
-  type: Type.STRING,
-  enum: SEVERITIES,
-};
-
-const verdictSchema: Schema = {
-  type: Type.STRING,
-  enum: VERDICTS,
-};
-
-const categorySchema: Schema = {
-  type: Type.STRING,
-  enum: [...CLAUSE_CATEGORIES],
-};
-
-const clauseFindingSchema: Schema = {
-  type: Type.OBJECT,
-  properties: {
-    id: { type: Type.STRING },
-    clauseTitle: { type: Type.STRING },
-    category: categorySchema,
-    severity: severitySchema,
-    riskScore: { type: Type.INTEGER },
-    exactQuote: { type: Type.STRING },
-    plainEnglishExplanation: { type: Type.STRING },
-    worstCaseScenario: { type: Type.STRING },
-    counterProposalRedline: { type: Type.STRING },
-    negotiationTip: { type: Type.STRING },
-  },
-  required: [
-    "id",
-    "clauseTitle",
-    "category",
-    "severity",
-    "riskScore",
-    "exactQuote",
-    "plainEnglishExplanation",
-    "worstCaseScenario",
-    "counterProposalRedline",
-    "negotiationTip",
-  ],
-};
-
-export const CONTRACT_AUDIT_SCHEMA: Schema = {
-  type: Type.OBJECT,
-  required: [
-    "contractTitle",
-    "contractType",
-    "overallRiskScore",
-    "verdict",
-    "executiveSummary",
-    "topRedFlags",
-    "missingProtections",
-    "extractedFullText",
-    "clauses",
-  ],
-  properties: {
-    contractTitle: { type: Type.STRING },
-    contractType: { type: Type.STRING },
-    overallRiskScore: { type: Type.INTEGER },
-    verdict: verdictSchema,
-    executiveSummary: { type: Type.STRING },
-    topRedFlags: { type: Type.ARRAY, items: { type: Type.STRING } },
-    missingProtections: { type: Type.ARRAY, items: { type: Type.STRING } },
-    extractedFullText: { type: Type.STRING },
-    clauses: { type: Type.ARRAY, items: clauseFindingSchema },
-  },
-};
-
-const revisionSchema: Schema = {
-  type: Type.OBJECT,
-  properties: {
-    originalFindingId: { type: Type.STRING },
-    originalClauseTitle: { type: Type.STRING },
-    status: {
-      type: Type.STRING,
-      enum: ["fixed", "partially_fixed", "unresolved", "worsened", "removed"],
-    },
-    severity: severitySchema,
-    riskScore: { type: Type.INTEGER },
-    exactQuote: { type: Type.STRING },
-    explanation: { type: Type.STRING },
-    recommendation: { type: Type.STRING },
-  },
-  required: [
-    "originalFindingId",
-    "originalClauseTitle",
-    "status",
-    "severity",
-    "riskScore",
-    "exactQuote",
-    "explanation",
-    "recommendation",
-  ],
-};
-
-const diffResponseSchema: Schema = {
-  type: Type.OBJECT,
-  properties: {
-    overallRiskScore: { type: Type.INTEGER },
-    verdict: verdictSchema,
-    overallChange: {
-      type: Type.STRING,
-      enum: ["improved", "unchanged", "worsened"],
-    },
-    summary: { type: Type.STRING },
-    revisions: { type: Type.ARRAY, items: revisionSchema },
-    newFindings: { type: Type.ARRAY, items: clauseFindingSchema },
-    extractedFullText: { type: Type.STRING },
-  },
-  required: [
-    "overallRiskScore",
-    "verdict",
-    "overallChange",
-    "summary",
-    "revisions",
-    "newFindings",
-    "extractedFullText",
-  ],
-};
-
-function extractHttpStatus(error: unknown): number | null {
-  if (typeof error !== "object" || error === null) return null;
-  const candidate = error as { status?: unknown; code?: unknown; message?: unknown };
-  if (typeof candidate.status === "number") return candidate.status;
-  if (
-    typeof candidate.code === "number" &&
-    candidate.code >= 400 &&
-    candidate.code < 600
-  ) {
-    return candidate.code;
-  }
-  if (typeof candidate.message === "string") {
-    const match = candidate.message.match(/\b([45]\d{2})\b/);
-    if (match) return Number(match[1]);
-  }
-  return null;
-}
-
-function extractRetryAfterSeconds(error: unknown): number | undefined {
-  if (typeof error !== "object" || error === null) return undefined;
-  const message = (error as { message?: unknown }).message;
-  if (typeof message !== "string") return undefined;
-  const delayMatch = message.match(
-    /retry(?:[-_ ]?delay)?["'\s:]*?(\d+(?:\.\d+)?)\s*s/i
-  );
-  if (delayMatch) {
-    const seconds = Math.ceil(Number(delayMatch[1]));
-    if (Number.isFinite(seconds) && seconds > 0) return seconds;
-  }
-  return undefined;
-}
-
-export function toGeminiError(error: unknown): GeminiError {
-  if (error instanceof GeminiError) return error;
-  const status = extractHttpStatus(error);
-  const rawMessage =
-    error instanceof Error
-      ? error.message
-      : "Unknown error calling the Gemini API.";
-  if (status === 429 || status === 503) {
-    return new GeminiError(
-      "RATE_LIMITED",
-      status === 429
-        ? "Gemini free-tier rate limit hit. Both the primary and fallback models are cooling down."
-        : "Gemini is temporarily unavailable (503). Please retry in a moment.",
-      429,
-      extractRetryAfterSeconds(error) ?? 60
-    );
-  }
-  return new GeminiError(
-    "UPSTREAM_ERROR",
-    `Gemini API request failed: ${rawMessage}`,
-    502
-  );
-}
-
-export function isRetriableError(error: unknown): boolean {
-  if (isTimeoutError(error)) return false;
-  const msg = error instanceof Error ? error.message : String(error);
-  const status = extractHttpStatus(error);
-  return (
-    status === 429 ||
-    status === 503 ||
-    /\b(429|503|RESOURCE_EXHAUSTED|UNAVAILABLE|rate limit|quota)\b/i.test(msg)
-  );
-}
-
-export function isTimeoutError(error: unknown): boolean {
-  if (typeof error !== "object" || error === null) return false;
-  const candidate = error as { name?: unknown; message?: unknown };
-  if (candidate.name === "TimeoutError" || candidate.name === "AbortError") {
-    return true;
-  }
-  return (
-    typeof candidate.message === "string" &&
-    /operation was aborted|signal is aborted|timed? ?out/i.test(candidate.message)
-  );
-}
-
-export function upstreamTimeoutError(): GeminiError {
-  return new GeminiError(
-    "UPSTREAM_ERROR",
-    `Gemini did not respond within ${Math.round(
-      UPSTREAM_TIMEOUT_MS / 1000
-    )}s. Retry with a smaller document \u2014 for insurance policies, the declarations page alone is enough.`,
-    504
-  );
-}
 
 export function clampScore(value: unknown, fallback: number): number {
   const num = typeof value === "number" ? value : Number(value);
@@ -436,23 +304,31 @@ function coerceRevisionStatus(value: unknown): RevisionStatus {
   return "unresolved";
 }
 
-export function requireString(value: unknown, fallback: string): string {
+function requireString(value: unknown, fallback: string): string {
   return typeof value === "string" && value.trim().length > 0
     ? value
     : fallback;
 }
 
-export function stringArray(value: unknown): string[] {
+function stringArray(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.filter((item): item is string => typeof item === "string");
 }
 
-export function parseJson(raw: string): Record<string, unknown> {
+function parseJson(raw: string): Record<string, unknown> {
   let payload = raw.trim();
+  payload = payload.replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, "");
   if (payload.startsWith("```")) {
     payload = payload
       .replace(/^```(?:json)?\s*/i, "")
       .replace(/```\s*$/, "");
+  }
+  const firstBrace = payload.indexOf("{");
+  const lastBrace = payload.lastIndexOf("}");
+  if (firstBrace > 0 || (lastBrace !== -1 && lastBrace < payload.length - 1)) {
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      payload = payload.slice(firstBrace, lastBrace + 1);
+    }
   }
   try {
     const parsed: unknown = JSON.parse(payload);
@@ -461,14 +337,27 @@ export function parseJson(raw: string): Record<string, unknown> {
     }
     return parsed as Record<string, unknown>;
   } catch (error) {
-    throw new GeminiError(
+    throw new OpenRouterError(
       "INVALID_RESPONSE",
-      `Gemini returned malformed JSON: ${
+      `The model returned malformed JSON: ${
         error instanceof Error ? error.message : "unknown parse error"
       }`,
       502
     );
   }
+}
+
+function groundClauseQuotes(
+  clauses: ClauseFinding[],
+  extractedFullText: string
+): ClauseFinding[] {
+  if (!extractedFullText) return clauses;
+  return clauses.map((clause) => {
+    if (!clause.exactQuote.trim()) return clause;
+    return findQuoteRange(extractedFullText, clause.exactQuote)
+      ? clause
+      : { ...clause, exactQuote: "" };
+  });
 }
 
 function calibrateReportScores(
@@ -535,7 +424,7 @@ function calibrateReportScores(
     signerRoleUsed: signerRole,
     overallRiskScore,
     verdict,
-    clauses: calibratedClauses,
+    clauses: groundClauseQuotes(calibratedClauses, base.extractedFullText),
     analyzedAt: new Date().toISOString(),
     modelUsed,
   };
@@ -682,7 +571,7 @@ function parseDiffReport(
     verdict: coerceVerdict(data.verdict, overallRiskScore),
     overallChange,
     summary: requireString(data.summary, "No summary returned."),
-    revisions,
+    revisions: groundClauseQuotes(revisions as unknown as ClauseFinding[], requireString(data.extractedFullText, "")) as unknown as ClauseRevision[],
     newFindings,
     extractedFullText: requireString(data.extractedFullText, ""),
     analyzedAt: new Date().toISOString(),
@@ -694,7 +583,6 @@ interface AnalyzeContractInput {
   signerRole: SignerRole;
   preset: ContractPreset;
   contractText?: string;
-  pdfBase64?: string;
   fileName?: string;
 }
 
@@ -704,85 +592,27 @@ export async function analyzeContract(
   const signerRole = normalizeSignerRole(input.signerRole);
   const preset = normalizeContractPreset(input.preset);
   const trimmedText = input.contractText?.trim() ?? "";
-  const pdfBase64 = input.pdfBase64?.trim() ?? "";
 
-  if (!trimmedText && !pdfBase64) {
-    throw new GeminiError(
+  if (!trimmedText) {
+    throw new OpenRouterError(
       "UPSTREAM_ERROR",
-      "Provide either contract text or a PDF file to analyze.",
+      "Provide contract text to analyze.",
       400
     );
   }
 
-  const ai = getGeminiClient();
-  const parts: Part[] = [];
-
-  if (pdfBase64) {
-    parts.push({
-      inlineData: {
-        data: pdfBase64,
-        mimeType: "application/pdf",
-      },
-    });
-  }
-
-  const promptBody = [
+  const userPrompt = [
     input.fileName ? `Document Filename: ${input.fileName}` : null,
-    trimmedText ? `Contract Text:\n${trimmedText}` : null,
-    "Audit this agreement thoroughly from the active signer role's perspective and return valid JSON matching the schema. Every \"exactQuote\" must be a verbatim substring of the contract text (and of \"extractedFullText\").",
+    `Contract Text:\n${trimmedText}`,
+    'Audit this agreement thoroughly from the active signer role\'s perspective and return ONLY the JSON object. Every "exactQuote" must be a verbatim substring of the contract text (and of "extractedFullText").',
   ]
     .filter(Boolean)
     .join("\n\n");
 
-  parts.push({ text: promptBody });
-
-  const systemInstruction = buildSystemInstruction(signerRole, preset);
-  const config = {
-    systemInstruction,
-    responseMimeType: "application/json",
-    responseSchema: CONTRACT_AUDIT_SCHEMA,
-    maxOutputTokens: MAX_OUTPUT_TOKENS,
-    temperature: 0.2,
-    abortSignal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-  };
-
-  let modelUsed = PRIMARY_MODEL;
-  let rawJsonText: string | undefined;
-
-  try {
-    const response = await ai.models.generateContent({
-      model: PRIMARY_MODEL,
-      contents: parts,
-      config,
-    });
-    rawJsonText = response.text;
-  } catch (error) {
-    if (isTimeoutError(error)) {
-      throw upstreamTimeoutError();
-    }
-    if (!isRetriableError(error)) {
-      throw toGeminiError(error);
-    }
-    modelUsed = FALLBACK_MODEL;
-    try {
-      const fallbackResponse = await ai.models.generateContent({
-        model: FALLBACK_MODEL,
-        contents: parts,
-        config,
-      });
-      rawJsonText = fallbackResponse.text;
-    } catch (fallbackError) {
-      throw toGeminiError(fallbackError);
-    }
-  }
-
-  if (!rawJsonText || rawJsonText.trim().length === 0) {
-    throw new GeminiError(
-      "INVALID_RESPONSE",
-      "Gemini returned an empty response.",
-      502
-    );
-  }
+  const { text: rawJsonText, modelUsed } = await chatCompletionJson({
+    systemInstruction: buildSystemInstruction(signerRole, preset),
+    userPrompt,
+  });
 
   return parseAuditReport(rawJsonText, preset, signerRole, modelUsed);
 }
@@ -790,7 +620,6 @@ export async function analyzeContract(
 interface DiffInput {
   originalReport: ContractAuditReport;
   revisedText?: string;
-  revisedPdfBase64?: string;
   revisedFileName?: string;
   preset: ContractPreset;
   signerRole?: SignerRole;
@@ -818,7 +647,6 @@ ${lines.join("\n")}`;
 export async function diffContract(
   input: DiffInput
 ): Promise<ContractDiffReport> {
-  const ai = getGeminiClient();
   const { originalReport } = input;
   const findingsSummary = buildOriginalFindingsSummary(
     originalReport.clauses.map((clause) => ({
@@ -841,73 +669,18 @@ export async function diffContract(
 
 ${presetFocus}
 
-${
-  input.revisedPdfBase64
-    ? `The REVISED contract (v2) is attached as a PDF (${input.revisedFileName ?? "revised file"}). Transcribe its full text into "extractedFullText".`
-    : `The REVISED contract (v2) text:
+The REVISED contract (v2) text${input.revisedFileName ? ` (file: ${input.revisedFileName})` : ""}:
 
 <revised-contract>
 ${input.revisedText ?? ""}
-</revised-contract>`
-}
+</revised-contract>
 
-Verify every original finding against the revised text. Every revision "exactQuote" must be a verbatim substring of the revised text ("extractedFullText"). Also surface genuinely new predatory clauses in "newFindings".`;
+Verify every original finding against the revised text. Every revision "exactQuote" must be a verbatim substring of the revised text ("extractedFullText"). Also surface genuinely new predatory clauses in "newFindings". Return ONLY the JSON object.`;
 
-  const contents: string | Part[] = input.revisedPdfBase64
-    ? [
-        {
-          inlineData: {
-            data: input.revisedPdfBase64,
-            mimeType: "application/pdf",
-          },
-        },
-        { text: userPrompt },
-      ]
-    : userPrompt;
+  const { text: rawJsonText, modelUsed } = await chatCompletionJson({
+    systemInstruction,
+    userPrompt,
+  });
 
-  let lastError: GeminiError | null = null;
-  for (const model of [PRIMARY_MODEL, FALLBACK_MODEL]) {
-    try {
-      const response = await ai.models.generateContent({
-        model,
-        contents,
-        config: {
-          systemInstruction,
-          responseMimeType: "application/json",
-          responseSchema: diffResponseSchema,
-          maxOutputTokens: MAX_OUTPUT_TOKENS,
-          temperature: 0.2,
-          abortSignal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-        },
-      });
-      const raw = response.text;
-      if (!raw || raw.trim().length === 0) {
-        throw new GeminiError(
-          "INVALID_RESPONSE",
-          "Gemini returned an empty response.",
-          502
-        );
-      }
-      return parseDiffReport(raw, model, originalReport.overallRiskScore);
-    } catch (error) {
-      if (isTimeoutError(error)) {
-        throw upstreamTimeoutError();
-      }
-      const geminiError = toGeminiError(error);
-      if (geminiError.code === "RATE_LIMITED") {
-        lastError = geminiError;
-        continue;
-      }
-      throw geminiError;
-    }
-  }
-  throw (
-    lastError ??
-    new GeminiError(
-      "RATE_LIMITED",
-      "Both Gemini models hit rate limits. Please retry shortly.",
-      429,
-      60
-    )
-  );
+  return parseDiffReport(rawJsonText, modelUsed, originalReport.overallRiskScore);
 }

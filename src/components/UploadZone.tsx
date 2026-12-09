@@ -29,7 +29,7 @@ export const MAX_PDF_BYTES = 10 * 1024 * 1024;
 
 const STAGES = [
   "Scrubbing & hashing document...",
-  "Running Gemini 3.8 Flash clause audit...",
+  "Auditing clauses with free OpenRouter models...",
   "Generating counter-proposals...",
 ];
 
@@ -42,7 +42,12 @@ interface UploadZoneProps {
   onScrubToggle: (enabled: boolean) => void;
   text: string;
   onTextChange: (text: string) => void;
-  pdf: { fileName: string; sizeBytes: number } | null;
+  pdf: {
+    fileName: string;
+    sizeBytes: number;
+    pageCount: number;
+    charCount: number;
+  } | null;
   onPdfSelected: (file: File) => void;
   onPdfClear: () => void;
   onSample: () => void;
@@ -263,7 +268,9 @@ export default function UploadZone({
                   <FileText className="h-3.5 w-3.5" />
                   <span className="font-mono">{pdf.fileName}</span>
                   <span className="text-[#A1A1AA]">
-                    ({(pdf.sizeBytes / (1024 * 1024)).toFixed(2)} MB)
+                    ({(pdf.sizeBytes / (1024 * 1024)).toFixed(2)} MB ·{" "}
+                    {pdf.pageCount} {pdf.pageCount === 1 ? "page" : "pages"} ·{" "}
+                    {pdf.charCount.toLocaleString()} chars extracted)
                   </span>
                 </span>
                 <button
@@ -413,7 +420,7 @@ export default function UploadZone({
           </span>
           <span className="flex items-center gap-1">
             <Sparkles className="h-3 w-3 text-[#B537F2]" />
-            Free-Tier Gemini 3.8 Flash Powered
+            OpenRouter Free Models
           </span>
         </div>
       </div>

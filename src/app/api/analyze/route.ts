@@ -1,10 +1,6 @@
 import { NextResponse } from "next/server";
-import {
-  GeminiError,
-  analyzeContract,
-  PRIMARY_MODEL,
-  FALLBACK_MODEL,
-} from "@/lib/gemini";
+import { OPENROUTER_KEYS_URL, OpenRouterError } from "@/lib/openrouter";
+import { analyzeContract } from "@/lib/contractAudit";
 import {
   CONTRACT_PRESETS,
   SIGNER_ROLES,
@@ -18,8 +14,7 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 const MAX_TEXT_CHARS = 120_000;
-const MAX_PDF_BYTES = 10 * 1024 * 1024;
-const SETUP_URL = "https://aistudio.google.com/apikey";
+const SETUP_URL = OPENROUTER_KEYS_URL;
 
 function errorResponse(
   status: number,
@@ -62,43 +57,37 @@ export async function POST(request: Request): Promise<NextResponse> {
     });
   }
 
-  const pdfBase64 =
-    typeof body.pdfBase64 === "string" && body.pdfBase64.length > 0
-      ? body.pdfBase64
-      : undefined;
-  const text =
-    typeof body.contractText === "string" &&
-    body.contractText.trim().length > 0
-      ? body.contractText
-      : undefined;
-  const fileName =
-    typeof body.fileName === "string" && body.fileName.length > 0
-      ? body.fileName
-      : undefined;
-
-  if (!pdfBase64 && !text) {
+  if (typeof body?.pdfBase64 === "string" && body.pdfBase64.length > 0) {
     return errorResponse(400, {
       error: {
         code: "INVALID_INPUT",
         message:
-          "Provide contract content: either `contractText` (pasted contract) or `pdfBase64` (uploaded PDF).",
+          "PDFs are processed in the browser (text extraction via pdf.js). Send the extracted text as `contractText` instead of `pdfBase64`.",
       },
     });
   }
 
-  if (pdfBase64) {
-    const approxBytes = Math.floor((pdfBase64.length * 3) / 4);
-    if (approxBytes > MAX_PDF_BYTES) {
-      return errorResponse(413, {
-        error: {
-          code: "PAYLOAD_TOO_LARGE",
-          message: `PDF exceeds the ${MAX_PDF_BYTES / (1024 * 1024)} MB limit. Split the document or remove scanned appendices and retry.`,
-        },
-      });
-    }
+  const text =
+    typeof body?.contractText === "string" &&
+    body.contractText.trim().length > 0
+      ? body.contractText
+      : undefined;
+  const fileName =
+    typeof body?.fileName === "string" && body.fileName.length > 0
+      ? body.fileName
+      : undefined;
+
+  if (!text) {
+    return errorResponse(400, {
+      error: {
+        code: "INVALID_INPUT",
+        message:
+          "Provide contract content as `contractText` (pasted contract or PDF-extracted text).",
+      },
+    });
   }
 
-  if (text && text.length > MAX_TEXT_CHARS) {
+  if (text.length > MAX_TEXT_CHARS) {
     return errorResponse(413, {
       error: {
         code: "PAYLOAD_TOO_LARGE",
@@ -107,32 +96,24 @@ export async function POST(request: Request): Promise<NextResponse> {
     });
   }
 
-  const input = pdfBase64
-    ? {
-        pdfBase64,
-        fileName,
-        preset: preset as ContractPreset,
-        signerRole: signerRole as SignerRole,
-      }
-    : {
-        contractText: text,
-        preset: preset as ContractPreset,
-        signerRole: signerRole as SignerRole,
-      };
-
   try {
-    const report = await analyzeContract(input);
+    const report = await analyzeContract({
+      contractText: text,
+      fileName,
+      preset: preset as ContractPreset,
+      signerRole: signerRole as SignerRole,
+    });
     return NextResponse.json({
       report: { ...report, presetUsed: preset, signerRoleUsed: signerRole },
     });
   } catch (error) {
-    if (error instanceof GeminiError) {
+    if (error instanceof OpenRouterError) {
       if (error.code === "MISSING_API_KEY") {
         return errorResponse(500, {
           error: {
             code: "MISSING_API_KEY",
             message:
-              "No Gemini API key configured on the server. Create a free key in Google AI Studio, then add GEMINI_API_KEY to .env.local and restart.",
+              "No OpenRouter API key configured on the server. Create a free key at openrouter.ai/keys, then add OPENROUTER_API_KEY to .env.local and restart.",
             setupUrl: error.setupUrl ?? SETUP_URL,
           },
         });
@@ -141,7 +122,8 @@ export async function POST(request: Request): Promise<NextResponse> {
         return errorResponse(429, {
           error: {
             code: "RATE_LIMITED",
-            message: `${PRIMARY_MODEL} and ${FALLBACK_MODEL} both hit free-tier rate limits. Wait for the cooldown and scan again.`,
+            message:
+              "Every free OpenRouter model is rate limited right now. Wait for the cooldown and scan again.",
             retryAfterSeconds: error.retryAfterSeconds ?? 60,
           },
         });

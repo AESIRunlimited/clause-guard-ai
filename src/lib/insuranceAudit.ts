@@ -1,20 +1,4 @@
-import { Type, type Part, type Schema } from "@google/genai";
-import {
-  FALLBACK_MODEL,
-  MAX_OUTPUT_TOKENS,
-  PRIMARY_MODEL,
-  UPSTREAM_TIMEOUT_MS,
-  GeminiError,
-  clampScore,
-  getGeminiClient,
-  isRetriableError,
-  isTimeoutError,
-  parseJson,
-  requireString,
-  stringArray,
-  toGeminiError,
-  upstreamTimeoutError,
-} from "@/lib/gemini";
+import { chatCompletionJson, OpenRouterError } from "@/lib/openrouter";
 import { findQuoteRange } from "@/lib/highlight";
 import {
   COVERAGE_AREAS,
@@ -62,7 +46,7 @@ FINDINGS RULES:
 1. Return between 3 and 8 findings, ranked by importance: "critical" (likely to cause serious uncovered loss soon), "important" (real exposure worth fixing at renewal), "consider" (optimization or optional endorsement).
 2. "priority" must match real impact — do not inflate everything to "critical".
 3. "exactQuote" MUST be a verbatim, contiguous substring copied character-for-character from "extractedFullText", preserving punctuation and capitalization. Keep quotes under 200 characters and quote the exact limit, deductible, exclusion, or election sentence — never paraphrase, and never splice non-adjacent sentences.
-4. "extractedFullText" is the complete readable text of the policy. If a PDF is attached, transcribe its full text, preserving original page order and headings. If page markers (e.g., "Page 1 of 3") appear, keep them in the transcription. If policy text was pasted directly, copy it into "extractedFullText" verbatim instead of retyping it.
+4. "extractedFullText" is the complete readable text of the policy, copied verbatim from the provided text — do not retype, summarize, or reformat it. Keep any page markers (e.g., "--- Page 1 of 3 ---") intact.
 5. "pageReference" names where the quote lives, e.g. "Page 2 — Section II, Liability Coverages". Use page numbers that actually appear in the document. If the text has no page numbers (pasted text), use "Unpaged — <nearest section or heading>".
 6. "isRejectedCoverage" is true only when the text shows the coverage was explicitly rejected, declined, refused, or "elected not to purchase". "coverageStatusLabel" is a short tag: "Excluded", "Rejected", "Capped", "Below standard", "Sub-limited", "ACV only", etc.
 7. "industryBenchmark" states the typical recommended range or standard for this coverage, using the REFERENCE RANGES above and adjusting to the policy type.
@@ -71,86 +55,14 @@ FINDINGS RULES:
 10. "id" values are "gap-1", "gap-2", ... ordered critical first, then important, then consider.
 11. If the document is not an insurance policy or is too short to analyze, still return the schema with a low finding count and explain in "executiveSummary".
 12. This is coverage-gap analysis, not contract negotiation coaching: keep advice practical, factual, and non-alarmist.
-13. BREVITY: "plainEnglishExplanation" and "whyItMatters" are at most 2 sentences each; "agentQuestion" is a single question; "counterProposal" is at most 4 sentences. Shorter, precise output is faster and more reliable.`.trim();
+13. BREVITY: "plainEnglishExplanation" and "whyItMatters" are at most 2 sentences each; "agentQuestion" is a single question; "counterProposal" is at most 4 sentences. Shorter, precise output is faster and more reliable.
 
-const coverageAreaSchema: Schema = {
-  type: Type.STRING,
-  enum: [...COVERAGE_AREAS],
-};
+OUTPUT FORMAT — return ONLY one valid JSON object matching this JSON Schema, with no markdown fences and no commentary:
 
-const gapPrioritySchema: Schema = {
-  type: Type.STRING,
-  enum: [...GAP_PRIORITIES],
-};
+__SCHEMA_JSON__`.trim();
 
-const gapVerdictSchema: Schema = {
-  type: Type.STRING,
-  enum: [...GAP_VERDICTS],
-};
-
-const coverageAreaScoreSchema: Schema = {
-  type: Type.OBJECT,
-  properties: {
-    area: coverageAreaSchema,
-    score: { type: Type.INTEGER },
-    summary: { type: Type.STRING },
-  },
-  required: ["area", "score", "summary"],
-};
-
-const gapFindingSchema: Schema = {
-  type: Type.OBJECT,
-  properties: {
-    id: { type: Type.STRING },
-    gapTitle: { type: Type.STRING },
-    priority: gapPrioritySchema,
-    coverageArea: coverageAreaSchema,
-    exactQuote: { type: Type.STRING },
-    pageReference: { type: Type.STRING },
-    plainEnglishExplanation: { type: Type.STRING },
-    whyItMatters: { type: Type.STRING },
-    agentQuestion: { type: Type.STRING },
-    industryBenchmark: { type: Type.STRING },
-    isRejectedCoverage: { type: Type.BOOLEAN },
-    coverageStatusLabel: { type: Type.STRING },
-    counterProposal: { type: Type.STRING },
-    counterProposalSection: { type: Type.STRING },
-  },
-  required: [
-    "id",
-    "gapTitle",
-    "priority",
-    "coverageArea",
-    "exactQuote",
-    "pageReference",
-    "plainEnglishExplanation",
-    "whyItMatters",
-    "agentQuestion",
-    "industryBenchmark",
-    "isRejectedCoverage",
-    "coverageStatusLabel",
-    "counterProposal",
-    "counterProposalSection",
-  ],
-};
-
-export const INSURANCE_GAP_SCHEMA: Schema = {
-  type: Type.OBJECT,
-  properties: {
-    policyTitle: { type: Type.STRING },
-    policyType: { type: Type.STRING },
-    insurer: { type: Type.STRING },
-    overallCoverageScore: { type: Type.INTEGER },
-    verdict: gapVerdictSchema,
-    executiveSummary: { type: Type.STRING },
-    coverageScores: {
-      type: Type.ARRAY,
-      items: coverageAreaScoreSchema,
-    },
-    rejectedCoverages: { type: Type.ARRAY, items: { type: Type.STRING } },
-    extractedFullText: { type: Type.STRING },
-    findings: { type: Type.ARRAY, items: gapFindingSchema },
-  },
+const INSURANCE_GAP_SCHEMA: Record<string, unknown> = {
+  type: "object",
   required: [
     "policyTitle",
     "policyType",
@@ -163,7 +75,74 @@ export const INSURANCE_GAP_SCHEMA: Schema = {
     "extractedFullText",
     "findings",
   ],
+  properties: {
+    policyTitle: { type: "string" },
+    policyType: { type: "string" },
+    insurer: { type: "string" },
+    overallCoverageScore: { type: "integer", minimum: 0, maximum: 100 },
+    verdict: { type: "string", enum: [...GAP_VERDICTS] },
+    executiveSummary: { type: "string" },
+    coverageScores: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["area", "score", "summary"],
+        properties: {
+          area: { type: "string", enum: [...COVERAGE_AREAS] },
+          score: { type: "integer", minimum: 0, maximum: 100 },
+          summary: { type: "string" },
+        },
+      },
+    },
+    rejectedCoverages: { type: "array", items: { type: "string" } },
+    extractedFullText: { type: "string" },
+    findings: {
+      type: "array",
+      items: {
+        type: "object",
+        required: [
+          "id",
+          "gapTitle",
+          "priority",
+          "coverageArea",
+          "exactQuote",
+          "pageReference",
+          "plainEnglishExplanation",
+          "whyItMatters",
+          "agentQuestion",
+          "industryBenchmark",
+          "isRejectedCoverage",
+          "coverageStatusLabel",
+          "counterProposal",
+          "counterProposalSection",
+        ],
+        properties: {
+          id: { type: "string" },
+          gapTitle: { type: "string" },
+          priority: { type: "string", enum: [...GAP_PRIORITIES] },
+          coverageArea: { type: "string", enum: [...COVERAGE_AREAS] },
+          exactQuote: { type: "string" },
+          pageReference: { type: "string" },
+          plainEnglishExplanation: { type: "string" },
+          whyItMatters: { type: "string" },
+          agentQuestion: { type: "string" },
+          industryBenchmark: { type: "string" },
+          isRejectedCoverage: { type: "boolean" },
+          coverageStatusLabel: { type: "string" },
+          counterProposal: { type: "string" },
+          counterProposalSection: { type: "string" },
+        },
+      },
+    },
+  },
 };
+
+function buildInsuranceSystemInstruction(): string {
+  return INSURANCE_SYSTEM_INSTRUCTION.replace(
+    "__SCHEMA_JSON__",
+    JSON.stringify(INSURANCE_GAP_SCHEMA, null, 2)
+  );
+}
 
 const PRIORITY_ORDER: GapPriority[] = ["critical", "important", "consider"];
 
@@ -199,6 +178,53 @@ function coerceVerdict(value: unknown, overallCoverageScore: number): GapVerdict
   return "SIGNIFICANT GAPS";
 }
 
+function clampScore(value: unknown, fallback: number): number {
+  const num = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(100, Math.max(0, Math.round(num)));
+}
+
+function requireString(value: unknown, fallback: string): string {
+  return typeof value === "string" && value.trim().length > 0
+    ? value
+    : fallback;
+}
+
+function stringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string");
+}
+
+function parseJson(raw: string): Record<string, unknown> {
+  let payload = raw.trim();
+  payload = payload.replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, "");
+  if (payload.startsWith("```")) {
+    payload = payload
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/```\s*$/, "");
+  }
+  const firstBrace = payload.indexOf("{");
+  const lastBrace = payload.lastIndexOf("}");
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    payload = payload.slice(firstBrace, lastBrace + 1);
+  }
+  try {
+    const parsed: unknown = JSON.parse(payload);
+    if (typeof parsed !== "object" || parsed === null) {
+      throw new Error("Response is not a JSON object.");
+    }
+    return parsed as Record<string, unknown>;
+  } catch (error) {
+    throw new OpenRouterError(
+      "INVALID_RESPONSE",
+      `The model returned malformed JSON: ${
+        error instanceof Error ? error.message : "unknown parse error"
+      }`,
+      502
+    );
+  }
+}
+
 function buildCoverageScores(
   raw: unknown,
   overallScore: number
@@ -229,7 +255,10 @@ function buildCoverageScores(
   );
 }
 
-function groundExactQuotes(findings: GapFinding[], extractedFullText: string): GapFinding[] {
+function groundExactQuotes(
+  findings: GapFinding[],
+  extractedFullText: string
+): GapFinding[] {
   if (!extractedFullText) return findings;
   return findings.map((finding) => {
     if (!finding.exactQuote.trim()) return finding;
@@ -311,7 +340,6 @@ function parseGapReport(raw: string, modelUsed: string): InsuranceGapReport {
 
 interface InsuranceScanInput {
   policyText?: string;
-  pdfBase64?: string;
   fileName?: string;
 }
 
@@ -319,86 +347,27 @@ export async function findInsuranceGaps(
   input: InsuranceScanInput
 ): Promise<InsuranceGapReport> {
   const trimmedText = input.policyText?.trim() ?? "";
-  const pdfBase64 = input.pdfBase64?.trim() ?? "";
 
-  if (!trimmedText && !pdfBase64) {
-    throw new GeminiError(
+  if (!trimmedText) {
+    throw new OpenRouterError(
       "UPSTREAM_ERROR",
-      "Provide either policy text or a PDF file to scan.",
+      "Provide policy text to scan.",
       400
     );
   }
 
-  const ai = getGeminiClient();
-  const parts: Part[] = [];
-
-  if (pdfBase64) {
-    parts.push({
-      inlineData: {
-        data: pdfBase64,
-        mimeType: "application/pdf",
-      },
-    });
-  }
-
-  const promptBody = [
+  const userPrompt = [
     input.fileName ? `Document Filename: ${input.fileName}` : null,
-    trimmedText ? `Policy Text:\n${trimmedText}` : null,
-    'Scan this insurance policy for coverage gaps and return valid JSON matching the schema. Every "exactQuote" must be a verbatim substring of the policy text (and of "extractedFullText"). Explicitly detect rejected/declined coverage elections and compare each limit against typical recommended ranges.',
+    `Policy Text:\n${trimmedText}`,
+    'Scan this insurance policy for coverage gaps and return ONLY the JSON object. Every "exactQuote" must be a verbatim substring of the policy text (and of "extractedFullText"). Explicitly detect rejected/declined coverage elections and compare each limit against typical recommended ranges.',
   ]
     .filter(Boolean)
     .join("\n\n");
 
-  parts.push({ text: promptBody });
-
-  const config = {
-    systemInstruction: INSURANCE_SYSTEM_INSTRUCTION,
-    responseMimeType: "application/json",
-    responseSchema: INSURANCE_GAP_SCHEMA,
-    maxOutputTokens: MAX_OUTPUT_TOKENS,
-    temperature: 0.2,
-    abortSignal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-  };
-
-  let modelUsed = PRIMARY_MODEL;
-  let rawJsonText: string | undefined;
-
-  try {
-    const response = await ai.models.generateContent({
-      model: PRIMARY_MODEL,
-      contents: parts,
-      config,
-    });
-    rawJsonText = response.text;
-  } catch (error) {
-    if (isTimeoutError(error)) {
-      throw upstreamTimeoutError();
-    }
-    if (!isRetriableError(error)) {
-      throw toGeminiError(error);
-    }
-    modelUsed = FALLBACK_MODEL;
-    try {
-      const fallbackResponse = await ai.models.generateContent({
-        model: FALLBACK_MODEL,
-        contents: parts,
-        config,
-      });
-      rawJsonText = fallbackResponse.text;
-    } catch (fallbackError) {
-      throw isTimeoutError(fallbackError)
-        ? upstreamTimeoutError()
-        : toGeminiError(fallbackError);
-    }
-  }
-
-  if (!rawJsonText || rawJsonText.trim().length === 0) {
-    throw new GeminiError(
-      "INVALID_RESPONSE",
-      "Gemini returned an empty response.",
-      502
-    );
-  }
+  const { text: rawJsonText, modelUsed } = await chatCompletionJson({
+    systemInstruction: buildInsuranceSystemInstruction(),
+    userPrompt,
+  });
 
   return parseGapReport(rawJsonText, modelUsed);
 }

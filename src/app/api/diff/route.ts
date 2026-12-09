@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { GeminiError, diffContract } from "@/lib/gemini";
+import { OPENROUTER_KEYS_URL, OpenRouterError } from "@/lib/openrouter";
+import { diffContract } from "@/lib/contractAudit";
 import {
   CONTRACT_PRESETS,
   SIGNER_ROLES,
@@ -14,7 +15,6 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 const MAX_TEXT_CHARS = 120_000;
-const MAX_PDF_BYTES = 10 * 1024 * 1024;
 
 function errorResponse(
   status: number,
@@ -83,35 +83,32 @@ export async function POST(request: Request): Promise<NextResponse> {
     typeof body.revisedPdfBase64 === "string" && body.revisedPdfBase64.length > 0
       ? body.revisedPdfBase64
       : undefined;
-  const revisedText =
-    typeof body.revisedText === "string" && body.revisedText.trim().length > 0
-      ? body.revisedText
-      : undefined;
   const revisedFileName =
     typeof body.revisedFileName === "string" && body.revisedFileName.length > 0
       ? body.revisedFileName
       : undefined;
+  const revisedText =
+    typeof body.revisedText === "string" && body.revisedText.trim().length > 0
+      ? body.revisedText
+      : undefined;
 
-  if (!revisedPdfBase64 && !revisedText) {
+  if (typeof body.revisedPdfBase64 === "string" && body.revisedPdfBase64.length > 0) {
     return errorResponse(400, {
       error: {
         code: "INVALID_INPUT",
         message:
-          "Provide the revised contract: either `revisedText` or `revisedPdfBase64`.",
+          "PDFs are processed in the browser (text extraction via pdf.js). Send the extracted text as `revisedText` instead of `revisedPdfBase64`.",
       },
     });
   }
 
-  if (revisedPdfBase64) {
-    const approxBytes = Math.floor((revisedPdfBase64.length * 3) / 4);
-    if (approxBytes > MAX_PDF_BYTES) {
-      return errorResponse(413, {
-        error: {
-          code: "PAYLOAD_TOO_LARGE",
-          message: `Revised PDF exceeds the ${MAX_PDF_BYTES / (1024 * 1024)} MB limit.`,
-        },
-      });
-    }
+  if (!revisedText) {
+    return errorResponse(400, {
+      error: {
+        code: "INVALID_INPUT",
+        message: "Provide the revised contract as `revisedText` (pasted text or PDF-extracted text).",
+      },
+    });
   }
 
   if (revisedText && revisedText.length > MAX_TEXT_CHARS) {
@@ -123,20 +120,13 @@ export async function POST(request: Request): Promise<NextResponse> {
     });
   }
 
-  const input = revisedPdfBase64
-    ? {
-        originalReport: body.originalReport,
-        revisedPdfBase64,
-        revisedFileName,
-        preset: preset as ContractPreset,
-        signerRole: signerRole as SignerRole | undefined,
-      }
-    : {
-        originalReport: body.originalReport,
-        revisedText,
-        preset: preset as ContractPreset,
-        signerRole: signerRole as SignerRole | undefined,
-      };
+  const input = {
+    originalReport: body.originalReport,
+    revisedText,
+    revisedFileName,
+    preset: preset as ContractPreset,
+    signerRole: signerRole as SignerRole | undefined,
+  };
 
   try {
     const diff = await diffContract(input);
@@ -144,14 +134,14 @@ export async function POST(request: Request): Promise<NextResponse> {
       diff: { ...diff, signerRoleUsed: signerRole },
     });
   } catch (error) {
-    if (error instanceof GeminiError) {
+    if (error instanceof OpenRouterError) {
       if (error.code === "MISSING_API_KEY") {
         return errorResponse(500, {
           error: {
             code: "MISSING_API_KEY",
             message:
-              "No Gemini API key configured on the server. Create a free key in Google AI Studio, then add GEMINI_API_KEY to .env.local and restart.",
-            setupUrl: error.setupUrl ?? "https://aistudio.google.com/apikey",
+              "No OpenRouter API key configured on the server. Create a free key at openrouter.ai/keys, then add OPENROUTER_API_KEY to .env.local and restart.",
+            setupUrl: error.setupUrl ?? OPENROUTER_KEYS_URL,
           },
         });
       }
@@ -160,7 +150,7 @@ export async function POST(request: Request): Promise<NextResponse> {
           error: {
             code: "RATE_LIMITED",
             message:
-              "Both Gemini models hit free-tier rate limits. Wait for the cooldown and retry the diff.",
+              "Every free OpenRouter model is rate limited right now. Wait for the cooldown and retry the diff.",
             retryAfterSeconds: error.retryAfterSeconds ?? 60,
           },
         });
@@ -170,9 +160,16 @@ export async function POST(request: Request): Promise<NextResponse> {
           error: { code: "INVALID_RESPONSE", message: error.message },
         });
       }
-      return errorResponse(502, {
-        error: { code: "UPSTREAM_ERROR", message: error.message },
-      });
+      return errorResponse(
+        error.httpStatus === 504 ? 504 : 502,
+        {
+          error: {
+            code: "UPSTREAM_ERROR",
+            message: error.message,
+            retryAfterSeconds: error.httpStatus === 504 ? 30 : undefined,
+          },
+        }
+      );
     }
     return errorResponse(500, {
       error: {

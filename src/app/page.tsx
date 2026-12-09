@@ -21,7 +21,8 @@ import {
   SUGGESTED_SIGNER_ROLES,
 } from "@/types/audit";
 import { postJsonApi } from "@/lib/apiClient";
-import { arrayBufferToBase64, sha256Hex } from "@/lib/hash";
+import { sha256Hex } from "@/lib/hash";
+import { extractPdfText } from "@/lib/pdfText";
 import { SAMPLE_CONTRACT } from "@/lib/sampleContract";
 import { scrubPii } from "@/lib/piiScrubber";
 import {
@@ -40,8 +41,9 @@ import { verdictBadgeClass } from "@/lib/severity";
 interface PdfSource {
   fileName: string;
   sizeBytes: number;
-  base64: string;
-  bytes: ArrayBuffer;
+  text: string;
+  pageCount: number;
+  charCount: number;
 }
 
 interface AppError {
@@ -51,7 +53,7 @@ interface AppError {
   setupUrl?: string;
 }
 
-const SETUP_URL = "https://aistudio.google.com/apikey";
+const SETUP_URL = "https://openrouter.ai/keys";
 
 export default function Home() {
   const [preset, setPreset] = useState<ContractPreset>("freelancer_msa");
@@ -94,20 +96,24 @@ export default function Home() {
 
   const handlePdfSelected = useCallback(async (file: File) => {
     try {
-      const buffer = await file.arrayBuffer();
+      const { text: extracted, pageCount, charCount } = await extractPdfText(file);
       setPdf({
         fileName: file.name,
         sizeBytes: file.size,
-        base64: arrayBufferToBase64(buffer),
-        bytes: buffer,
+        text: extracted,
+        pageCount,
+        charCount,
       });
       setText("");
       setError(null);
       setScrubSummary(null);
-    } catch {
+    } catch (err) {
       setError({
         code: "FILE_READ",
-        message: `Could not read ${file.name}. Try re-saving the PDF and uploading again.`,
+        message:
+          err instanceof Error
+            ? err.message
+            : `Could not read ${file.name}. Try re-saving the PDF and uploading again.`,
       });
     }
   }, []);
@@ -149,7 +155,8 @@ export default function Home() {
     let scrubMessage: string | null = null;
 
     if (pdf) {
-      hash = await sha256Hex(pdf.bytes);
+      workingText = pdf.text;
+      hash = await sha256Hex(pdf.text);
     } else {
       hash = await sha256Hex(sourceText);
       if (scrubEnabled) {
@@ -190,7 +197,6 @@ export default function Home() {
       signerRole,
       preset,
       contractText: workingText,
-      pdfBase64: pdf?.base64,
       fileName: pdf?.fileName,
       sha256Hash: hash,
     });
@@ -326,7 +332,7 @@ export default function Home() {
                   <KeyRound className="mt-0.5 h-5 w-5 shrink-0 text-[#FFB800]" />
                   <div className="space-y-2">
                     <h2 className="text-sm font-semibold text-[#FFB800]">
-                      Set up your free Gemini API key to run audits
+                      Set up your free OpenRouter API key to run audits
                     </h2>
                     <ol className="list-decimal space-y-1 pl-4 text-xs leading-relaxed text-[#D4D4D8]">
                       <li>
@@ -337,7 +343,7 @@ export default function Home() {
                           rel="noopener noreferrer"
                           className="text-[#00E5FF] underline decoration-[#00E5FF]/40 hover:decoration-[#00E5FF]"
                         >
-                          Google AI Studio — API keys <ExternalLink className="inline h-3 w-3" />
+                          OpenRouter — API keys <ExternalLink className="inline h-3 w-3" />
                         </a>{" "}
                         and create a free key.
                       </li>
@@ -355,7 +361,7 @@ export default function Home() {
                       <li>
                         Add the line{" "}
                         <code className="rounded bg-black px-1.5 py-0.5 font-mono text-[11px] text-[#00F5D4]">
-                          GEMINI_API_KEY=your-key-here
+                          OPENROUTER_API_KEY=your-key-here
                         </code>{" "}
                         and restart the dev server (
                         <code className="rounded bg-black px-1.5 py-0.5 font-mono text-[11px] text-[#00F5D4]">
@@ -399,7 +405,16 @@ export default function Home() {
               setText(next);
               if (pdf) setPdf(null);
             }}
-            pdf={pdf ? { fileName: pdf.fileName, sizeBytes: pdf.sizeBytes } : null}
+            pdf={
+              pdf
+                ? {
+                    fileName: pdf.fileName,
+                    sizeBytes: pdf.sizeBytes,
+                    pageCount: pdf.pageCount,
+                    charCount: pdf.charCount,
+                  }
+                : null
+            }
             onPdfSelected={handlePdfSelected}
             onPdfClear={handlePdfClear}
             onSample={handleSample}

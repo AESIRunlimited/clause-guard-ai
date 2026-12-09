@@ -23,7 +23,8 @@ import {
   type RevisionStatus,
   type Severity,
 } from "@/types/audit";
-import { arrayBufferToBase64 } from "@/lib/hash";
+import { extractPdfText } from "@/lib/pdfText";
+import { postJsonApi } from "@/lib/apiClient";
 import { scrubPii } from "@/lib/piiScrubber";
 import { severityBadgeClass, verdictBadgeClass } from "@/lib/severity";
 import RiskGauge from "@/components/RiskGauge";
@@ -66,7 +67,9 @@ export default function DiffModal({ report, onClose }: DiffModalProps) {
   const [text, setText] = useState("");
   const [pdf, setPdf] = useState<{
     fileName: string;
-    base64: string;
+    text: string;
+    pageCount: number;
+    charCount: number;
   } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -86,8 +89,13 @@ export default function DiffModal({ report, onClose }: DiffModalProps) {
           );
           return;
         }
-        const buffer = await file.arrayBuffer();
-        setPdf({ fileName: file.name, base64: arrayBufferToBase64(buffer) });
+        const extracted = await extractPdfText(file);
+        setPdf({
+          fileName: file.name,
+          text: extracted.text,
+          pageCount: extracted.pageCount,
+          charCount: extracted.charCount,
+        });
         setText("");
         setError(null);
       } else if (name.endsWith(".txt") || name.endsWith(".md")) {
@@ -104,8 +112,12 @@ export default function DiffModal({ report, onClose }: DiffModalProps) {
       } else {
         setError("Unsupported file type. Upload a .pdf, .txt, or .md file.");
       }
-    } catch {
-      setError(`Could not read ${file.name}.`);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : `Could not read ${file.name}.`
+      );
     }
   };
 
@@ -116,32 +128,21 @@ export default function DiffModal({ report, onClose }: DiffModalProps) {
     try {
       const scrubbed =
         pdf === null && text.trim().length > 0 ? scrubPii(text.trim()) : null;
-      const response = await fetch("/api/diff", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          preset: report.presetUsed,
-          originalReport: report,
-          revisedText: scrubbed ? scrubbed.text : undefined,
-          revisedPdfBase64: pdf?.base64,
-          revisedFileName: pdf?.fileName,
-        }),
+      const result = await postJsonApi<DiffResponseBody>("/api/diff", {
+        preset: report.presetUsed,
+        originalReport: report,
+        revisedText: scrubbed ? scrubbed.text : pdf?.text,
+        revisedFileName: pdf?.fileName,
       });
-      const data: unknown = await response.json();
-      if (!response.ok) {
-        const payload = data as ApiErrorResponseBody;
-        setError(
-          payload?.error?.message ??
-            `Diff request failed with status ${response.status}.`
-        );
+      if (!result.ok) {
+        setError(result.error.message);
         return;
       }
-      const body = data as DiffResponseBody;
-      if (!body?.diff) {
+      if (!result.data?.diff) {
         setError("The server returned an unexpected diff response.");
         return;
       }
-      setResult(body.diff);
+      setResult(result.data.diff);
     } catch {
       setError(
         "Network error while contacting the diff endpoint. Check your connection and retry."
@@ -223,7 +224,9 @@ export default function DiffModal({ report, onClose }: DiffModalProps) {
                   />
                   {pdf && (
                     <span className="font-mono text-[11px] text-[#00F5D4]">
-                      {pdf.fileName}
+                      {pdf.fileName} · {pdf.pageCount}{" "}
+                      {pdf.pageCount === 1 ? "page" : "pages"} ·{" "}
+                      {pdf.charCount.toLocaleString()} chars
                     </span>
                   )}
                 </div>

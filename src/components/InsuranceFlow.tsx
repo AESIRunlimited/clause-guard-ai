@@ -23,7 +23,8 @@ import {
   type InsuranceScanResponseBody,
 } from "@/types/insurance";
 import { postJsonApi } from "@/lib/apiClient";
-import { arrayBufferToBase64, sha256Hex } from "@/lib/hash";
+import { sha256Hex } from "@/lib/hash";
+import { extractPdfText } from "@/lib/pdfText";
 import { SAMPLE_INSURANCE_POLICY } from "@/lib/sampleInsurancePolicy";
 import { scrubPii } from "@/lib/piiScrubber";
 import {
@@ -40,8 +41,9 @@ import InsuranceGapWorkspace from "@/components/InsuranceGapWorkspace";
 interface PdfSource {
   fileName: string;
   sizeBytes: number;
-  base64: string;
-  bytes: ArrayBuffer;
+  text: string;
+  pageCount: number;
+  charCount: number;
 }
 
 interface AppError {
@@ -51,11 +53,11 @@ interface AppError {
   setupUrl?: string;
 }
 
-const SETUP_URL = "https://aistudio.google.com/apikey";
+const SETUP_URL = "https://openrouter.ai/keys";
 
 const STAGES = [
   "Scrubbing & hashing policy...",
-  "Reading declaration pages with Gemini 3.8 Flash...",
+  "Reading declaration pages with free OpenRouter models...",
   "Comparing coverage against recommended ranges...",
 ];
 
@@ -98,20 +100,24 @@ export default function InsuranceFlow() {
 
   const handlePdfSelected = useCallback(async (file: File) => {
     try {
-      const buffer = await file.arrayBuffer();
+      const { text: extracted, pageCount, charCount } = await extractPdfText(file);
       setPdf({
         fileName: file.name,
         sizeBytes: file.size,
-        base64: arrayBufferToBase64(buffer),
-        bytes: buffer,
+        text: extracted,
+        pageCount,
+        charCount,
       });
       setText("");
       setError(null);
       setScrubSummary(null);
-    } catch {
+    } catch (err) {
       setError({
         code: "FILE_READ",
-        message: `Could not read ${file.name}. Try re-saving the PDF and uploading again.`,
+        message:
+          err instanceof Error
+            ? err.message
+            : `Could not read ${file.name}. Try re-saving the PDF and uploading again.`,
       });
     }
   }, []);
@@ -202,7 +208,8 @@ export default function InsuranceFlow() {
     let scrubMessage: string | null = null;
 
     if (pdf) {
-      hash = await sha256Hex(pdf.bytes);
+      workingText = pdf.text;
+      hash = await sha256Hex(pdf.text);
     } else {
       hash = await sha256Hex(sourceText);
       if (scrubEnabled) {
@@ -244,7 +251,6 @@ export default function InsuranceFlow() {
       "/api/insurance",
       {
         policyText: workingText,
-        pdfBase64: pdf?.base64,
         fileName: pdf?.fileName,
         sha256Hash: hash,
       }
@@ -328,7 +334,7 @@ export default function InsuranceFlow() {
               <KeyRound className="mt-0.5 h-5 w-5 shrink-0 text-[#FFB800]" />
               <div className="space-y-2">
                 <h2 className="text-sm font-semibold text-[#FFB800]">
-                  Set up your free Gemini API key to run gap scans
+                  Set up your free OpenRouter API key to run gap scans
                 </h2>
                 <ol className="list-decimal space-y-1 pl-4 text-xs leading-relaxed text-[#D4D4D8]">
                   <li>
@@ -339,7 +345,7 @@ export default function InsuranceFlow() {
                       rel="noopener noreferrer"
                       className="text-[#00E5FF] underline decoration-[#00E5FF]/40 hover:decoration-[#00E5FF]"
                     >
-                      Google AI Studio — API keys{" "}
+                      OpenRouter — API keys{" "}
                       <ExternalLink className="inline h-3 w-3" />
                     </a>{" "}
                     and create a free key.
@@ -358,7 +364,7 @@ export default function InsuranceFlow() {
                   <li>
                     Add the line{" "}
                     <code className="rounded bg-black px-1.5 py-0.5 font-mono text-[11px] text-[#00F5D4]">
-                      GEMINI_API_KEY=your-key-here
+                      OPENROUTER_API_KEY=your-key-here
                     </code>{" "}
                     and restart the dev server (
                     <code className="rounded bg-black px-1.5 py-0.5 font-mono text-[11px] text-[#00F5D4]">
@@ -465,7 +471,9 @@ export default function InsuranceFlow() {
                     <FileText className="h-3.5 w-3.5" />
                     <span className="font-mono">{pdf.fileName}</span>
                     <span className="text-[#A1A1AA]">
-                      ({(pdf.sizeBytes / (1024 * 1024)).toFixed(2)} MB)
+                      ({(pdf.sizeBytes / (1024 * 1024)).toFixed(2)} MB ·{" "}
+                      {pdf.pageCount} {pdf.pageCount === 1 ? "page" : "pages"} ·{" "}
+                      {pdf.charCount.toLocaleString()} chars extracted)
                     </span>
                   </span>
                   <button
@@ -613,7 +621,7 @@ export default function InsuranceFlow() {
             </span>
             <span className="flex items-center gap-1">
               <Sparkles className="h-3 w-3 text-[#B537F2]" />
-              Free-Tier Gemini 3.8 Flash Powered
+              OpenRouter Free Models
             </span>
           </div>
         </div>

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { FALLBACK_MODEL, GeminiError, PRIMARY_MODEL } from "@/lib/gemini";
-import { findInsuranceGaps } from "@/lib/geminiInsurance";
+import { OPENROUTER_KEYS_URL, OpenRouterError } from "@/lib/openrouter";
+import { findInsuranceGaps } from "@/lib/insuranceAudit";
 import { type ApiErrorResponseBody } from "@/types/audit";
 import { type InsuranceScanRequestPayload } from "@/types/insurance";
 
@@ -8,8 +8,7 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 const MAX_TEXT_CHARS = 120_000;
-const MAX_PDF_BYTES = 10 * 1024 * 1024;
-const SETUP_URL = "https://aistudio.google.com/apikey";
+const MIN_TEXT_CHARS = 120;
 
 function errorResponse(
   status: number,
@@ -31,10 +30,6 @@ export async function POST(request: Request): Promise<NextResponse> {
     });
   }
 
-  const pdfBase64 =
-    typeof body?.pdfBase64 === "string" && body.pdfBase64.length > 0
-      ? body.pdfBase64
-      : undefined;
   const text =
     typeof body?.policyText === "string" && body.policyText.trim().length > 0
       ? body.policyText
@@ -44,29 +39,27 @@ export async function POST(request: Request): Promise<NextResponse> {
       ? body.fileName
       : undefined;
 
-  if (!pdfBase64 && !text) {
+  if (typeof body?.pdfBase64 === "string" && body.pdfBase64.length > 0) {
     return errorResponse(400, {
       error: {
         code: "INVALID_INPUT",
         message:
-          "Provide policy content: either `policyText` (pasted policy) or `pdfBase64` (uploaded PDF). The declarations page is enough.",
+          "PDFs are processed in the browser (text extraction via pdf.js). Send the extracted text as `policyText` instead of `pdfBase64`.",
       },
     });
   }
 
-  if (pdfBase64) {
-    const approxBytes = Math.floor((pdfBase64.length * 3) / 4);
-    if (approxBytes > MAX_PDF_BYTES) {
-      return errorResponse(413, {
-        error: {
-          code: "PAYLOAD_TOO_LARGE",
-          message: `PDF exceeds the ${MAX_PDF_BYTES / (1024 * 1024)} MB limit. Upload just the declarations page and retry.`,
-        },
-      });
-    }
+  if (!text) {
+    return errorResponse(400, {
+      error: {
+        code: "INVALID_INPUT",
+        message:
+          "Provide policy content as `policyText` — the declarations page is enough.",
+      },
+    });
   }
 
-  if (text && text.length > MAX_TEXT_CHARS) {
+  if (text.length > MAX_TEXT_CHARS) {
     return errorResponse(413, {
       error: {
         code: "PAYLOAD_TOO_LARGE",
@@ -75,7 +68,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     });
   }
 
-  if (text && text.trim().length < 120) {
+  if (text.trim().length < MIN_TEXT_CHARS) {
     return errorResponse(400, {
       error: {
         code: "INVALID_INPUT",
@@ -85,22 +78,18 @@ export async function POST(request: Request): Promise<NextResponse> {
     });
   }
 
-  const input = pdfBase64
-    ? { pdfBase64, fileName }
-    : { policyText: text };
-
   try {
-    const report = await findInsuranceGaps(input);
+    const report = await findInsuranceGaps({ policyText: text, fileName });
     return NextResponse.json({ report });
   } catch (error) {
-    if (error instanceof GeminiError) {
+    if (error instanceof OpenRouterError) {
       if (error.code === "MISSING_API_KEY") {
         return errorResponse(500, {
           error: {
             code: "MISSING_API_KEY",
             message:
-              "No Gemini API key configured on the server. Create a free key in Google AI Studio, then add GEMINI_API_KEY to .env.local and restart.",
-            setupUrl: error.setupUrl ?? SETUP_URL,
+              "No OpenRouter API key configured on the server. Create a free key at openrouter.ai/keys, then add OPENROUTER_API_KEY to .env.local and restart.",
+            setupUrl: error.setupUrl ?? OPENROUTER_KEYS_URL,
           },
         });
       }
@@ -108,7 +97,8 @@ export async function POST(request: Request): Promise<NextResponse> {
         return errorResponse(429, {
           error: {
             code: "RATE_LIMITED",
-            message: `${PRIMARY_MODEL} and ${FALLBACK_MODEL} both hit free-tier rate limits. Wait for the cooldown and scan again.`,
+            message:
+              "Every free OpenRouter model is rate limited right now. Wait for the cooldown and scan again.",
             retryAfterSeconds: error.retryAfterSeconds ?? 60,
           },
         });
