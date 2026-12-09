@@ -39,38 +39,12 @@ interface OpenRouterChatResponse {
   error?: { message?: string; code?: number | string };
 }
 
-export type OpenRouterErrorCode =
-  | "MISSING_API_KEY"
-  | "RATE_LIMITED"
-  | "UPSTREAM_ERROR"
-  | "INVALID_RESPONSE";
-
-export class OpenRouterError extends Error {
-  readonly code: OpenRouterErrorCode;
-  readonly httpStatus: number;
-  readonly retryAfterSeconds?: number;
-  readonly setupUrl?: string;
-
-  constructor(
-    code: OpenRouterErrorCode,
-    message: string,
-    httpStatus: number,
-    retryAfterSeconds?: number,
-    setupUrl?: string
-  ) {
-    super(message);
-    this.name = "OpenRouterError";
-    this.code = code;
-    this.httpStatus = httpStatus;
-    this.retryAfterSeconds = retryAfterSeconds;
-    this.setupUrl = setupUrl;
-  }
-}
+import { ProviderError } from "@/lib/providerError";
 
 function getApiKey(): string {
   const apiKey = process.env.OPENROUTER_API_KEY?.trim();
   if (!apiKey) {
-    throw new OpenRouterError(
+    throw new ProviderError(
       "MISSING_API_KEY",
       "OPENROUTER_API_KEY is not configured on the server. Create a free key at openrouter.ai/keys, add it to .env.local, and restart the dev server.",
       500,
@@ -236,14 +210,14 @@ async function attemptChatCompletion(
       const retryAfterSeconds = retryAfterHeader
         ? Math.max(1, Math.ceil(Number(retryAfterHeader)) || 60)
         : 60;
-      throw new OpenRouterError(
+      throw new ProviderError(
         "RATE_LIMITED",
         `OpenRouter model ${options.model} is rate limited or unavailable (HTTP ${status}): ${detail}`,
         status,
         retryAfterSeconds
       );
     }
-    throw new OpenRouterError(
+    throw new ProviderError(
       "UPSTREAM_ERROR",
       `OpenRouter model ${options.model} rejected the request (HTTP ${status}): ${detail}`,
       status
@@ -252,7 +226,7 @@ async function attemptChatCompletion(
 
   const content = parsed?.choices?.[0]?.message?.content;
   if (typeof content !== "string" || content.trim().length === 0) {
-    throw new OpenRouterError(
+    throw new ProviderError(
       "INVALID_RESPONSE",
       `OpenRouter model ${options.model} returned an empty response (it may have spent its whole token budget on hidden reasoning). Retrying with another model.`,
       502
@@ -262,7 +236,7 @@ async function attemptChatCompletion(
 }
 
 function looksLikeFormatError(error: unknown): boolean {
-  if (!(error instanceof OpenRouterError)) return false;
+  if (!(error instanceof ProviderError)) return false;
   return (
     error.code === "UPSTREAM_ERROR" &&
     (error.httpStatus === 400 ||
@@ -274,13 +248,16 @@ function looksLikeFormatError(error: unknown): boolean {
   );
 }
 
-export interface ChatJsonOptions {
+export interface OpenRouterChatJsonOptions {
   systemInstruction: string;
   userPrompt: string;
   temperature?: number;
+  deadlineMs?: number;
 }
 
-export async function chatCompletionJson(options: ChatJsonOptions): Promise<{
+export async function openRouterChatCompletionJson(
+  options: OpenRouterChatJsonOptions
+): Promise<{
   text: string;
   modelUsed: string;
   rateLimited: boolean;
@@ -288,15 +265,16 @@ export async function chatCompletionJson(options: ChatJsonOptions): Promise<{
 }> {
   const apiKey = getApiKey();
   const startedAt = Date.now();
+  const totalDeadlineMs = options.deadlineMs ?? TOTAL_DEADLINE_MS;
   const modelIds = await resolveModelCycle(apiKey);
 
   let sawRateLimit = false;
   let sawTimeout = false;
   let worstRetryAfter = 60;
-  let lastError: OpenRouterError | null = null;
+  let lastError: ProviderError | null = null;
 
   for (const model of modelIds) {
-    const remainingMs = TOTAL_DEADLINE_MS - (Date.now() - startedAt);
+    const remainingMs = totalDeadlineMs - (Date.now() - startedAt);
     if (remainingMs < 5_000) break;
     const timeoutMs = Math.min(remainingMs, UPSTREAM_TIMEOUT_MS);
 
@@ -315,7 +293,7 @@ export async function chatCompletionJson(options: ChatJsonOptions): Promise<{
         });
         return { text, modelUsed: model, rateLimited: false };
       } catch (error) {
-        if (error instanceof OpenRouterError) {
+        if (error instanceof ProviderError) {
           if (error.code === "RATE_LIMITED") {
             sawRateLimit = true;
             worstRetryAfter = Math.max(
@@ -340,7 +318,7 @@ export async function chatCompletionJson(options: ChatJsonOptions): Promise<{
           error instanceof Error &&
           (error.name === "TimeoutError" || error.name === "AbortError")
         ) {
-          lastError = new OpenRouterError(
+          lastError = new ProviderError(
             "UPSTREAM_ERROR",
             `OpenRouter model ${model} timed out after ${Math.round(timeoutMs / 1000)}s.`,
             504,
@@ -349,7 +327,7 @@ export async function chatCompletionJson(options: ChatJsonOptions): Promise<{
           sawTimeout = true;
           break;
         }
-        lastError = new OpenRouterError(
+        lastError = new ProviderError(
           "UPSTREAM_ERROR",
           `OpenRouter model ${model} request failed: ${
             error instanceof Error ? error.message : "unknown error"
@@ -362,7 +340,7 @@ export async function chatCompletionJson(options: ChatJsonOptions): Promise<{
   }
 
   if (sawRateLimit) {
-    throw new OpenRouterError(
+    throw new ProviderError(
       "RATE_LIMITED",
       "Every OpenRouter model in the pool is rate limited right now. Wait for the cooldown and scan again — the pool refreshes continuously.",
       429,
@@ -372,7 +350,7 @@ export async function chatCompletionJson(options: ChatJsonOptions): Promise<{
   }
 
   if (sawTimeout) {
-    throw new OpenRouterError(
+    throw new ProviderError(
       "UPSTREAM_ERROR",
       "The OpenRouter models kept timing out under load. Tap scan again — a different model pool is usually picked on retry.",
       504,
@@ -383,7 +361,7 @@ export async function chatCompletionJson(options: ChatJsonOptions): Promise<{
 
   throw (
     lastError ??
-    new OpenRouterError(
+    new ProviderError(
       "UPSTREAM_ERROR",
       "No OpenRouter models were available to complete the request. Please retry.",
       502,

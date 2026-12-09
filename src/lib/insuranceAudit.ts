@@ -1,4 +1,5 @@
-import { chatCompletionJson, OpenRouterError } from "@/lib/openrouter";
+import { chatCompletionJson } from "@/lib/aiProvider";
+import { ProviderError } from "@/lib/providerError";
 import { findQuoteRange } from "@/lib/highlight";
 import {
   COVERAGE_AREAS,
@@ -215,7 +216,7 @@ function parseJson(raw: string): Record<string, unknown> {
     }
     return parsed as Record<string, unknown>;
   } catch (error) {
-    throw new OpenRouterError(
+    throw new ProviderError(
       "INVALID_RESPONSE",
       `The model returned malformed JSON: ${
         error instanceof Error ? error.message : "unknown parse error"
@@ -349,7 +350,7 @@ export async function findInsuranceGaps(
   const trimmedText = input.policyText?.trim() ?? "";
 
   if (!trimmedText) {
-    throw new OpenRouterError(
+    throw new ProviderError(
       "UPSTREAM_ERROR",
       "Provide policy text to scan.",
       400

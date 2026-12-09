@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { OPENROUTER_KEYS_URL, OpenRouterError } from "@/lib/openrouter";
+import { GROQ_KEYS_URL, ProviderError } from "@/lib/aiProvider";
 import { findInsuranceGaps } from "@/lib/insuranceAudit";
 import { type ApiErrorResponseBody } from "@/types/audit";
 import { type InsuranceScanRequestPayload } from "@/types/insurance";
@@ -82,14 +82,14 @@ export async function POST(request: Request): Promise<NextResponse> {
     const report = await findInsuranceGaps({ policyText: text, fileName });
     return NextResponse.json({ report });
   } catch (error) {
-    if (error instanceof OpenRouterError) {
+    if (error instanceof ProviderError) {
       if (error.code === "MISSING_API_KEY") {
         return errorResponse(500, {
           error: {
             code: "MISSING_API_KEY",
             message:
-              "No OpenRouter API key configured on the server. Create a free key at openrouter.ai/keys, then add OPENROUTER_API_KEY to .env.local and restart.",
-            setupUrl: error.setupUrl ?? OPENROUTER_KEYS_URL,
+              "No AI provider key configured on the server. Add GROQ_API_KEY (free key at console.groq.com/keys) — optionally OPENROUTER_API_KEY (openrouter.ai/keys) as fallback — to .env.local and restart.",
+            setupUrl: error.setupUrl ?? GROQ_KEYS_URL,
           },
         });
       }
@@ -98,7 +98,7 @@ export async function POST(request: Request): Promise<NextResponse> {
           error: {
             code: "RATE_LIMITED",
             message:
-              "Every OpenRouter model is rate limited right now. Wait for the cooldown and scan again.",
+              "Every Groq and OpenRouter model is rate limited right now. Wait for the cooldown and scan again.",
             retryAfterSeconds: error.retryAfterSeconds ?? 60,
           },
         });

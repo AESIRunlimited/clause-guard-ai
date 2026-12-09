@@ -19,7 +19,7 @@ const jetbrainsMono = JetBrains_Mono({
 export const metadata: Metadata = {
   title: "ClauseGuard AI — Contract & Insurance Policy Risk Analyzer",
   description:
-    "AI-powered contract risk analysis and insurance gap finder: detect predatory clauses, hidden fees, auto-renewal lock-ins, liability traps, and coverage gaps before they cost you. Powered by OpenRouter.",
+    "AI-powered contract risk analysis and insurance gap finder: detect predatory clauses, hidden fees, auto-renewal lock-ins, liability traps, and coverage gaps before they cost you. Powered by Groq.",
 };
 
 export default function RootLayout({

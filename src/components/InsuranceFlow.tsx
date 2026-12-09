@@ -53,11 +53,11 @@ interface AppError {
   setupUrl?: string;
 }
 
-const SETUP_URL = "https://openrouter.ai/keys";
+const SETUP_URL = "https://console.groq.com/keys";
 
 const STAGES = [
   "Scrubbing & hashing policy...",
-  "Reading declaration pages with OpenRouter models...",
+  "Reading declaration pages with Groq models...",
   "Comparing coverage against recommended ranges...",
 ];
 
@@ -334,7 +334,7 @@ export default function InsuranceFlow() {
               <KeyRound className="mt-0.5 h-5 w-5 shrink-0 text-[#FFB800]" />
               <div className="space-y-2">
                 <h2 className="text-sm font-semibold text-[#FFB800]">
-                  Set up your OpenRouter API key to run gap scans
+                  Set up a free Groq API key to run gap scans
                 </h2>
                 <ol className="list-decimal space-y-1 pl-4 text-xs leading-relaxed text-[#D4D4D8]">
                   <li>
@@ -345,7 +345,7 @@ export default function InsuranceFlow() {
                       rel="noopener noreferrer"
                       className="text-[#00E5FF] underline decoration-[#00E5FF]/40 hover:decoration-[#00E5FF]"
                     >
-                      OpenRouter — API keys{" "}
+                      Groq — API keys{" "}
                       <ExternalLink className="inline h-3 w-3" />
                     </a>{" "}
                     and create a free key.
@@ -364,13 +364,20 @@ export default function InsuranceFlow() {
                   <li>
                     Add the line{" "}
                     <code className="rounded bg-black px-1.5 py-0.5 font-mono text-[11px] text-[#00F5D4]">
-                      OPENROUTER_API_KEY=your-key-here
+                      GROQ_API_KEY=your-key-here
                     </code>{" "}
                     and restart the dev server (
                     <code className="rounded bg-black px-1.5 py-0.5 font-mono text-[11px] text-[#00F5D4]">
                       npm run dev
                     </code>
                     ).
+                  </li>
+                  <li>
+                    Optional: add{" "}
+                    <code className="rounded bg-black px-1.5 py-0.5 font-mono text-[11px] text-[#00F5D4]">
+                      OPENROUTER_API_KEY
+                    </code>{" "}
+                    as an automatic fallback provider.
                   </li>
                 </ol>
               </div>
@@ -621,7 +628,7 @@ export default function InsuranceFlow() {
             </span>
             <span className="flex items-center gap-1">
               <Sparkles className="h-3 w-3 text-[#B537F2]" />
-              OpenRouter
+              Groq
             </span>
           </div>
         </div>
