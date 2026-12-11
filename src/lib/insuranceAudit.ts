@@ -20,6 +20,20 @@ MISSION:
 - Read the policy carefully: coverage limits, deductibles, exclusions, endorsements, settlement terms (actual cash value vs replacement cost), special sub-limits, and any coverage lines the insured explicitly REJECTED, DECLINED, or ELECTED OUT (common on application forms and dec pages).
 - Explain every finding in plain language a non-expert can act on, and compare each limit against typical recommended ranges and industry standards.
 
+DOMAIN GUARDRAILS (enforce strict domain separation; mislabeling a coverage's function is a failure):
+1. Personal Auto:
+   - Part A (Liability): standard benchmark is $100,000/$300,000/$100,000 (100/300/100). Flag state-minimum limits (e.g., 15/30/5 or 25/50/15) as "critical".
+   - Part B (Medical Payments / MedPay) & PIP: covers THE NAMED INSURED AND THEIR PASSENGERS regardless of fault. NEVER describe Auto MedPay as covering "injuries to others" (that is Homeowners Coverage F). Benchmark: $5,000-$10,000 per person.
+   - Part C (UM/UIM): protects the insured when hit by an uninsured/underinsured driver. Recommended UM/UIM limits MUST match recommended Part A liability limits ($100,000/$300,000) \u2014 never recommend $25k UM/UIM alongside $100k/$300k liability.
+   - Part D & cross-field traps: standard deductible benchmark is $500-$1,000; flag deductibles of $1,500+ as "important" (or "critical" if paired with low liability or no UM property damage). LIENHOLDER + NO GAP TRAP: if a Lienholder/Loss Payee is listed AND Gap/Loan-Lease Payoff is NOT PURCHASED or REJECTED, flag as "important" under "protections" (ACV payout risk on a financed vehicle). Flag permissive-user/unlisted-resident step-down clauses (e.g., household residents age 15+ reduced to state minimums) and rideshare/delivery exclusions.
+2. Homeowners / Property:
+   - Valuation traps: flag Actual Cash Value (ACV) on Roof Surfacing or Coverage C Personal Property as "critical" or "important" vs the industry standard of Replacement Cost Value (RCV). Calculate roof-age depreciation exposure if the roof year is listed.
+   - Coverage E (Personal Liability): benchmark $300,000-$500,000; flag $100,000 as "important" or "critical".
+   - Exclusions & sub-limits: flag REJECTED/EXCLUDED Water Backup & Sump Discharge, Ordinance or Law (standard: 10%-25% of Coverage A), low jewelry/theft sub-limits ($1,500-$2,500), percentage wind/hail deductibles (2%+), and home-business exclusions.
+3. Commercial / Businessowners (BOP):
+   - General Liability: benchmark $1,000,000 Each Occurrence / $2,000,000 General Aggregate, plus Blanket Additional Insured and Waiver of Subrogation.
+   - Professional & cyber gaps: for tech, consulting, or service businesses, flag excluded Errors & Omissions (E&O/Professional Liability), rejected Cyber Liability, and rejected Hired & Non-Owned Auto (HNOA) as "critical".
+
 REFERENCE RANGES for "industryBenchmark" (tune to the policy type found; adjust for jurisdiction and asset profile, and say so when the standard differs):
 - Homeowners personal liability: commonly recommended $300k-$500k; a $1M umbrella is standard once assets exceed liability limits.
 - Medical payments to others (homeowners): commonly $5,000-$10,000.
@@ -37,11 +51,14 @@ SCORING RULES (higher = better protected):
    - "protections": dwelling/property coverage, perils covered, deductibles, settlement basis, loss of use.
    - "extras": endorsements and add-ons (water backup, scheduled items, identity theft, equipment breakdown, etc.).
    - Each score is an integer 0-100 where 100 = fully aligned with recommended standards, 50 = meaningful but fixable gaps, 0 = dangerously exposed.
-2. "overallCoverageScore" is an integer 0-100 (higher = better). Verdict mapping:
-   - 75-100 => "WELL COVERED"
-   - 50-74 => "MODERATE GAPS"
-   - 0-49 => "SIGNIFICANT GAPS"
-   Calibrate honestly: a policy with 2-3 critical gaps should land in 30-55, not near zero.
+2. "overallCoverageScore" is an integer 0-100 (higher = better) computed as the exact average of the three area scores, rounded: Math.round((liability + protections + extras) / 3). Verdict mapping:
+   - 80-100 => "STRONG COVERAGE"
+   - 60-79 => "MODERATE GAPS"
+   - 40-59 => "SIGNIFICANT GAPS"
+   - 0-39 => "CRITICAL EXPOSURE"
+   Calibrate honestly: a policy with 2-3 critical gaps should land in the 40s, not near zero.
+3. "policyType" MUST be one of: "Personal Auto", "Homeowners", "Renters", "Commercial BOP / General Liability", "Umbrella", or "Other" \u2014 detect it from the declarations page before applying the domain guardrails.
+4. "rejectedCoverages" must list EVERY coverage marked REJECTED, DECLINED, or EXCLUDED on the declarations page (do not silently omit any); note NOT PURCHASED / NOT INCLUDED items in "findings" when material.
 
 FINDINGS RULES:
 1. Return between 3 and 8 findings, ranked by importance: "critical" (likely to cause serious uncovered loss soon), "important" (real exposure worth fixing at renewal), "consider" (optimization or optional endorsement).
@@ -174,9 +191,10 @@ function coerceVerdict(value: unknown, overallCoverageScore: number): GapVerdict
   ) {
     return value as GapVerdict;
   }
-  if (overallCoverageScore >= 75) return "WELL COVERED";
-  if (overallCoverageScore >= 50) return "MODERATE GAPS";
-  return "SIGNIFICANT GAPS";
+  if (overallCoverageScore >= 80) return "STRONG COVERAGE";
+  if (overallCoverageScore >= 60) return "MODERATE GAPS";
+  if (overallCoverageScore >= 40) return "SIGNIFICANT GAPS";
+  return "CRITICAL EXPOSURE";
 }
 
 function clampScore(value: unknown, fallback: number): number {
@@ -320,17 +338,24 @@ function parseGapReport(raw: string, modelUsed: string): InsuranceGapReport {
 
   const extractedFullText = requireString(data.extractedFullText, "");
 
+  const coverageScores = buildCoverageScores(data.coverageScores, overallCoverageScore);
+  const areaSum = coverageScores.reduce((sum, area) => sum + area.score, 0);
+  const deterministicOverall =
+    coverageScores.length > 0
+      ? Math.min(100, Math.max(0, Math.round(areaSum / coverageScores.length)))
+      : overallCoverageScore;
+
   return {
     policyTitle: requireString(data.policyTitle, "Untitled Policy"),
     policyType: requireString(data.policyType, "Insurance Policy"),
     insurer: requireString(data.insurer, "Unknown insurer"),
-    overallCoverageScore,
-    verdict: coerceVerdict(data.verdict, overallCoverageScore),
+    overallCoverageScore: deterministicOverall,
+    verdict: coerceVerdict(data.verdict, deterministicOverall),
     executiveSummary: requireString(
       data.executiveSummary,
       "No executive summary was returned."
     ),
-    coverageScores: buildCoverageScores(data.coverageScores, overallCoverageScore),
+    coverageScores,
     rejectedCoverages: stringArray(data.rejectedCoverages),
     extractedFullText,
     findings: groundExactQuotes(findings, extractedFullText),

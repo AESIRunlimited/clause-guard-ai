@@ -1,6 +1,6 @@
 # ClauseGuard AI
 
-AI-powered contract risk analyzer and insurance gap finder. Detect predatory clauses, hidden fees, auto-renewal lock-ins, IP land-grabs, liability traps, and coverage gaps before they cost you — then copy a ready-to-paste counter-proposal redline.
+AI-powered contract risk analyzer, insurance gap finder, and contract-to-policy compliance auditor. Detect predatory clauses, hidden fees, auto-renewal lock-ins, IP land-grabs, liability traps, and coverage gaps before they cost you — then copy a ready-to-paste counter-proposal redline.
 
 ## Stack
 
@@ -27,6 +27,7 @@ npm run dev
 
 - **Single-pass structured audit** — the whole contract (pasted text or PDF-extracted text with per-page markers) is analyzed in one JSON-constrained call; no per-clause calls.
 - **Insurance Gap Finder** — scan/upload/paste an insurance policy (declarations page is enough) and get a Policy Gap Report: coverage scores across liability/protections/extras, ranked findings with exact policy wording and page numbers, agent questions, recommended ranges, rejected-coverage detection, and counter-proposals.
+- **Compliance Crosscheck** — paste/upload a contract (with its insurance requirements) and your policy to get a requirements matrix: every mandate decomposed and scored PASS / FAIL — LIMIT SHORTFALL / FAIL — MISSING OR EXCLUDED / WARN — UNVERIFIED, a deterministic 0–100 compliance score, and dual remediation for each failure (exact broker request to fix the policy + fallback contract redline).
 - **Browser-side PDF processing** — PDFs are parsed in the browser with pdf.js (`/pdf.worker.min.mjs`); only extracted text is sent to the server. Scanned/image PDFs are detected with a clear error advising OCR or paste.
 - **Zero-retention processing** — nothing is written to disk; raw PDF bytes never leave the browser.
 - **Client-side PII scrubber** — optional pre-flight redaction of emails, phone numbers, SSNs/EINs, and street addresses in the browser before anything leaves the machine.

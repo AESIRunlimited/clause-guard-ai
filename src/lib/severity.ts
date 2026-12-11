@@ -1,5 +1,6 @@
 import type { Severity, Verdict } from "@/types/audit";
 import type { GapPriority, GapVerdict } from "@/types/insurance";
+import type { ComplianceStatus } from "@/types/crosscheck";
 
 export interface SeverityTheme {
   text: string;
@@ -43,11 +44,11 @@ export function severityTextClass(severity: Severity): string {
 
 export function verdictBadgeClass(verdict: Verdict): string {
   switch (verdict) {
-    case "DO NOT SIGN AS-IS":
+    case "HIGH RISK — DO NOT SIGN AS-IS":
       return "bg-[#FF2A5F]/10 border border-[#FF2A5F]/40 text-[#FF2A5F]";
-    case "NEGOTIATE BEFORE SIGNING":
+    case "MODERATE RISK — NEGOTIATE KEY CLAUSES":
       return "bg-[#FFB800]/10 border border-[#FFB800]/40 text-[#FFB800]";
-    case "GENERALLY SAFE":
+    case "LOW RISK — STANDARD TERMS":
       return "bg-[#00F5D4]/10 border border-[#00F5D4]/40 text-[#00F5D4]";
   }
 }
@@ -60,13 +61,41 @@ export function priorityToSeverity(priority: GapPriority): Severity {
 
 export function gapVerdictBadgeClass(verdict: GapVerdict): string {
   switch (verdict) {
+    case "CRITICAL EXPOSURE":
+      return "bg-[#FF2A5F]/15 border border-[#FF2A5F]/60 text-[#FF2A5F]";
     case "SIGNIFICANT GAPS":
       return "bg-[#FF2A5F]/10 border border-[#FF2A5F]/40 text-[#FF2A5F]";
     case "MODERATE GAPS":
       return "bg-[#FFB800]/10 border border-[#FFB800]/40 text-[#FFB800]";
-    case "WELL COVERED":
+    case "STRONG COVERAGE":
       return "bg-[#00F5D4]/10 border border-[#00F5D4]/40 text-[#00F5D4]";
   }
+}
+
+export function complianceStatusBadgeClass(status: ComplianceStatus): string {
+  switch (status) {
+    case "PASS":
+      return "bg-[#00F5D4]/10 border border-[#00F5D4]/40 text-[#00F5D4]";
+    case "WARN_UNVERIFIED":
+      return "bg-[#FFB800]/10 border border-[#FFB800]/40 text-[#FFB800]";
+    case "FAIL_LIMIT_SHORTFALL":
+      return "bg-[#FFB800]/10 border border-[#FFB800]/60 text-[#FFB800]";
+    case "FAIL_MISSING_OR_EXCLUDED":
+      return "bg-[#FF2A5F]/10 border border-[#FF2A5F]/40 text-[#FF2A5F]";
+  }
+}
+
+export function crosscheckVerdictBadgeClass(verdict: string): string {
+  if (verdict.startsWith("COMPLIANT")) {
+    return "bg-[#00F5D4]/10 border border-[#00F5D4]/40 text-[#00F5D4]";
+  }
+  if (verdict.startsWith("NON-COMPLIANT — DO NOT SIGN")) {
+    return "bg-[#FF2A5F]/15 border border-[#FF2A5F]/60 text-[#FF2A5F]";
+  }
+  if (verdict.startsWith("NON-COMPLIANT")) {
+    return "bg-[#FF2A5F]/10 border border-[#FF2A5F]/40 text-[#FF2A5F]";
+  }
+  return "bg-[#FFB800]/10 border border-[#FFB800]/40 text-[#FFB800]";
 }
 
 export function coverageScoreColor(score: number): string {

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ExternalLink,
   FileSignature,
+  GitCompareArrows,
   History,
   KeyRound,
   Sparkles,
@@ -36,6 +37,7 @@ import UploadZone from "@/components/UploadZone";
 import AuditWorkspace from "@/components/AuditWorkspace";
 import DiffModal from "@/components/DiffModal";
 import InsuranceFlow from "@/components/InsuranceFlow";
+import CrosscheckFlow from "@/components/CrosscheckFlow";
 import { verdictBadgeClass } from "@/lib/severity";
 
 interface PdfSource {
@@ -71,7 +73,9 @@ export default function Home() {
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [diffOpen, setDiffOpen] = useState(false);
-  const [mode, setMode] = useState<"contracts" | "insurance">("contracts");
+  const [mode, setMode] = useState<"contracts" | "insurance" | "crosscheck">(
+    "contracts"
+  );
   const stageTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -261,18 +265,21 @@ export default function Home() {
     setHistory(getHistory());
   }, []);
 
-  const handleModeChange = useCallback((next: "contracts" | "insurance") => {
-    setMode(next);
-    if (next === "insurance") {
-      setDiffOpen(false);
-    }
-    window.scrollTo({ top: 0 });
-  }, []);
+  const handleModeChange = useCallback(
+    (next: "contracts" | "insurance" | "crosscheck") => {
+      setMode(next);
+      if (next !== "contracts") {
+        setDiffOpen(false);
+      }
+      window.scrollTo({ top: 0 });
+    },
+    []
+  );
 
   return (
     <div className="space-y-8">
       <div className="flex justify-center">
-        <div className="flex w-full max-w-md gap-1 rounded-xl border border-[#27272A] bg-[#09090B] p-1">
+        <div className="flex w-full max-w-xl gap-1 rounded-xl border border-[#27272A] bg-[#09090B] p-1">
           <button
             type="button"
             onClick={() => handleModeChange("contracts")}
@@ -292,17 +299,32 @@ export default function Home() {
             aria-pressed={mode === "insurance"}
             className={`flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-medium transition ${
               mode === "insurance"
-                ? "bg-black text-[#00E5FF] shadow-[inset_0_0_0_1px_rgba(0,229,255,0.6),0_0_16px_rgba(0,229,255,0.15)]"
+                ? "bg-black text-[#00F5D4] shadow-[inset_0_0_0_1px_rgba(0,245,212,0.6),0_0_16px_rgba(0,245,212,0.15)]"
                 : "text-[#A1A1AA] hover:text-[#FAFAFA]"
             }`}
           >
             <Umbrella className="h-4 w-4" />
             Insurance
           </button>
+          <button
+            type="button"
+            onClick={() => handleModeChange("crosscheck")}
+            aria-pressed={mode === "crosscheck"}
+            className={`flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-medium transition ${
+              mode === "crosscheck"
+                ? "bg-black text-[#B537F2] shadow-[inset_0_0_0_1px_rgba(181,55,242,0.6),0_0_16px_rgba(181,55,242,0.15)]"
+                : "text-[#A1A1AA] hover:text-[#FAFAFA]"
+            }`}
+          >
+            <GitCompareArrows className="h-4 w-4" />
+            Crosscheck
+          </button>
         </div>
       </div>
 
-      {mode === "insurance" ? (
+      {mode === "crosscheck" ? (
+        <CrosscheckFlow />
+      ) : mode === "insurance" ? (
         <InsuranceFlow />
       ) : status !== "done" || !report ? (
         <>

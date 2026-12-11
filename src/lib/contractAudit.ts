@@ -1,11 +1,13 @@
 import {
   CLAUSE_CATEGORIES,
+  FINDING_PRIORITIES,
   VERDICTS,
   type ClauseCategory,
   type ClauseFinding,
   type ContractAuditReport,
   type ContractDiffReport,
   type ContractPreset,
+  type FindingPriority,
   type ClauseRevision,
   type RevisionStatus,
   type Severity,
@@ -103,6 +105,7 @@ const AUDIT_SCHEMA: Record<string, unknown> = {
     "executiveSummary",
     "topRedFlags",
     "missingProtections",
+    "extractedInsuranceClause",
     "extractedFullText",
     "clauses",
   ],
@@ -114,6 +117,7 @@ const AUDIT_SCHEMA: Record<string, unknown> = {
     executiveSummary: { type: "string" },
     topRedFlags: { type: "array", items: { type: "string" } },
     missingProtections: { type: "array", items: { type: "string" } },
+    extractedInsuranceClause: { type: ["string", "null"] },
     extractedFullText: { type: "string" },
     clauses: {
       type: "array",
@@ -123,24 +127,30 @@ const AUDIT_SCHEMA: Record<string, unknown> = {
           "id",
           "clauseTitle",
           "category",
-          "severity",
+          "priority",
           "riskScore",
           "exactQuote",
+          "pageReference",
           "plainEnglishExplanation",
+          "whyItMatters",
           "worstCaseScenario",
           "counterProposalRedline",
+          "counterProposalSection",
           "negotiationTip",
         ],
         properties: {
           id: { type: "string" },
           clauseTitle: { type: "string" },
           category: { type: "string", enum: [...CLAUSE_CATEGORIES] },
-          severity: { type: "string", enum: ["high", "moderate", "safe"] },
+          priority: { type: "string", enum: [...FINDING_PRIORITIES] },
           riskScore: { type: "integer", minimum: 0, maximum: 100 },
           exactQuote: { type: "string" },
+          pageReference: { type: "string" },
           plainEnglishExplanation: { type: "string" },
+          whyItMatters: { type: "string" },
           worstCaseScenario: { type: "string" },
           counterProposalRedline: { type: "string" },
+          counterProposalSection: { type: "string" },
           negotiationTip: { type: "string" },
         },
       },
@@ -220,24 +230,32 @@ ${getRolePerspectivePrompt(role)}
 
 ${getPresetFocusPrompt(preset)}
 
-SCORING & SEVERITY RULES:
-1. Each clause's "riskScore" must be an integer from 0 to 100 matching "severity":
-   - "safe" (0-30): Balanced, mutual, or standard clauses. Set "counterProposalRedline" to "No change requested." when no edit is needed.
-   - "moderate" (35-65): Real friction or asymmetry worth negotiating, such as narrow notice windows, Net-45/60 terms, out-of-state venue, or a specific carve-out.
-   - "high" (70-100): Severe one-sided traps for the active signer role (e.g., IP confiscation, uncapped exposure, one-sided lock-ins or forfeitures).
-2. OVERALL SCORE & VERDICT CALIBRATION:
-   - Do NOT inflate "overallRiskScore" to 80+ when there is only ONE high-risk clause in an otherwise balanced contract.
-   - If there are 0 high-risk clauses (riskScore >= 70), keep "overallRiskScore" in 0-34 ("GENERALLY SAFE").
-   - If there is 1 high-risk clause in an otherwise balanced contract, keep "overallRiskScore" in 45-66 ("NEGOTIATE BEFORE SIGNING") unless there are multiple high-risk clauses or pervasive predatory terms.
-   - If there are 2 or more distinct high-risk clauses across separate categories, set "overallRiskScore" in 70-95 ("DO NOT SIGN AS-IS").
-3. VERBATIM QUOTE GROUNDING:
+SCORING RUBRIC (0-100 RISK SCORE \u2014 HIGHER = HIGHER RISK TO THE SIGNER):
+1. Each clause's "riskScore" must be an integer from 0 to 100, and "priority" must match it:
+   - "consider" (riskScore 0-34): Balanced, mutual, or standard clauses. Set "counterProposalRedline" to "No change requested." when no edit is needed.
+   - "important" (riskScore 35-74): Real friction or asymmetry worth negotiating, such as narrow notice windows, Net-45/60 terms, out-of-state venue, or a specific carve-out.
+   - "critical" (riskScore 75-100): Severe one-sided traps for the active signer role (e.g., IP confiscation, uncapped exposure, one-sided lock-ins or forfeitures).
+2. OVERALL SCORE & VERDICT CALIBRATION (deterministic bands):
+   - "overallRiskScore" 75-100 => verdict "HIGH RISK \u2014 DO NOT SIGN AS-IS".
+   - "overallRiskScore" 45-74 => verdict "MODERATE RISK \u2014 NEGOTIATE KEY CLAUSES".
+   - "overallRiskScore" 0-44 => verdict "LOW RISK \u2014 STANDARD TERMS".
+   - Do NOT inflate "overallRiskScore" to 75+ when there is only ONE critical clause in an otherwise balanced contract.
+   - If there are 0 critical clauses (riskScore >= 75), keep "overallRiskScore" in 0-44.
+   - If there is 1 critical clause in an otherwise balanced contract, keep "overallRiskScore" in 45-74 unless there are multiple critical clauses or pervasive predatory terms.
+   - If there are 2 or more distinct critical clauses across separate categories, set "overallRiskScore" in 75-95.
+3. GROUNDING, CITATION & ANTI-HALLUCINATION:
    - Set "extractedFullText" to the full contract text provided, copied verbatim \u2014 do not retype, summarize, or reformat it.
    - Every "exactQuote" MUST be an exact, contiguous substring found verbatim inside "extractedFullText", preserving punctuation and casing.
-4. OUTPUT MECHANICS:
+   - Cite ONLY exact Part/Section/Article/Exhibit labels present in the source text for "pageReference" (e.g., "Section 11.1(a)", "Exhibit B"); NEVER invent generic labels. Track page markers ("--- Page X of Y ---") and cite the exact page where the quote appears; if the text has no page markers, use "Unpaged \u2014 <nearest heading>".
+   - Zero fabrication: never invent dollar limits, dates, or clauses not explicitly stated in the text.
+4. INSURANCE CLAUSE EXTRACTION HOOK:
+   - If the contract contains any Insurance, Indemnification, or Coverage Mandate section, set "extractedInsuranceClause" to its verbatim text (character-for-character from the contract). Otherwise set it to exactly null.
+5. OUTPUT MECHANICS:
    - Flag between 3 and 12 clause findings; do not invent findings not supported by the text.
    - "id" values must be "clause-1", "clause-2", ... in document order.
+   - "counterProposalSection" names the section/heading of THIS document the redline amends (use the exact label from the text).
    - If the contract is too short or malformed to audit, still return the schema with a low clause count and explain why in "executiveSummary".
-5. Keep "counterProposalRedline" concise, practical, and ready to paste into a negotiation.
+6. Keep "counterProposalRedline" concise, practical, and ready to paste into a negotiation.
 
 OUTPUT FORMAT \u2014 return ONLY one valid JSON object matching this JSON Schema, with no markdown fences and no commentary:
 
@@ -253,7 +271,7 @@ OUTPUT RULES:
 4. Every original finding id must appear exactly once in "revisions". "originalFindingId" must match the provided id values ("clause-1", "clause-2", ...).
 5. status values: "fixed" (predatory term genuinely removed or neutralized), "partially_fixed" (improved but residual risk), "unresolved" (substantively unchanged), "worsened" (terms got harsher), "removed" (clause deleted; judge the net effect in "explanation").
 6. "newFindings" contains only genuinely NEW predatory or risky clauses introduced in v2 that map to no original finding, using the same clause shape (ids "new-1", "new-2", ... and verbatim exactQuote from the revised text).
-7. "overallRiskScore" is the revised document's 0-100 risk score. Verdict mapping: 69-100 => "DO NOT SIGN AS-IS", 35-69 => "NEGOTIATE BEFORE SIGNING", 0-34 => "GENERALLY SAFE". "overallChange" compares it against the original overall risk score provided in the prompt.
+7. "overallRiskScore" is the revised document's 0-100 risk score (calibrated the same way as the original audit). Verdict mapping: 75-100 => "HIGH RISK \u2014 DO NOT SIGN AS-IS", 45-74 => "MODERATE RISK \u2014 NEGOTIATE KEY CLAUSES", 0-44 => "LOW RISK \u2014 STANDARD TERMS". "overallChange" compares it against the original overall risk score provided in the prompt.
 8. Severity rules: "high" = riskScore 70-100, "moderate" = 35-69, "safe" = 0-34.
 
 OUTPUT FORMAT \u2014 return ONLY one valid JSON object matching this JSON Schema, with no markdown fences and no commentary:
@@ -282,13 +300,25 @@ function coerceCategory(value: unknown): ClauseCategory {
   return "Standard / Balanced";
 }
 
+function coercePriority(value: unknown, riskScore: number): FindingPriority {
+  if (
+    typeof value === "string" &&
+    FINDING_PRIORITIES.includes(value as FindingPriority)
+  ) {
+    return value as FindingPriority;
+  }
+  if (riskScore >= 75) return "critical";
+  if (riskScore >= 35) return "important";
+  return "consider";
+}
+
 function coerceVerdict(value: unknown, overallRiskScore: number): Verdict {
   if (typeof value === "string" && VERDICTS.includes(value as Verdict)) {
     return value as Verdict;
   }
-  if (overallRiskScore >= 69) return "DO NOT SIGN AS-IS";
-  if (overallRiskScore >= 35) return "NEGOTIATE BEFORE SIGNING";
-  return "GENERALLY SAFE";
+  if (overallRiskScore >= 75) return "HIGH RISK \u2014 DO NOT SIGN AS-IS";
+  if (overallRiskScore >= 45) return "MODERATE RISK \u2014 NEGOTIATE KEY CLAUSES";
+  return "LOW RISK \u2014 STANDARD TERMS";
 }
 
 function coerceRevisionStatus(value: unknown): RevisionStatus {
@@ -374,6 +404,7 @@ function calibrateReportScores(
     executiveSummary: string;
     topRedFlags: string[];
     missingProtections: string[];
+    extractedInsuranceClause: string | null;
     extractedFullText: string;
   }
 ): ContractAuditReport {
@@ -381,11 +412,14 @@ function calibrateReportScores(
     const score = clampScore(clause.riskScore, 0);
     const severity: Severity =
       score >= 70 ? "high" : score >= 35 ? "moderate" : "safe";
+    const priority: FindingPriority =
+      severity === "high" ? "critical" : severity === "moderate" ? "important" : "consider";
     return {
       ...clause,
       id: clause.id || `clause-${idx + 1}`,
       riskScore: score,
       severity,
+      priority,
     };
   });
 
@@ -404,17 +438,17 @@ function calibrateReportScores(
 
   if (highCount === 0) {
     const blended = Math.round(avgScore * 0.6 + maxClauseScore * 0.4);
-    overallRiskScore = clamp(Math.min(overallRiskScore, blended), 0, 34);
+    overallRiskScore = clamp(Math.min(overallRiskScore, blended), 0, 44);
   } else if (highCount === 1) {
     const blended = Math.round(avgScore * 0.55 + maxClauseScore * 0.45);
     overallRiskScore = clamp(
       Math.min(overallRiskScore, Math.max(45, blended)),
       45,
-      66
+      74
     );
   } else {
     const blended = Math.round(avgScore * 0.35 + maxClauseScore * 0.65);
-    overallRiskScore = clamp(Math.max(70, blended), 70, 96);
+    overallRiskScore = clamp(Math.max(75, blended), 75, 96);
   }
 
   const verdict = coerceVerdict(verdictRaw, overallRiskScore);
@@ -455,11 +489,17 @@ function parseAuditReport(
             : riskScore >= 35
               ? "moderate"
               : "safe",
+      priority: coercePriority(item.priority, riskScore),
       riskScore,
       exactQuote: typeof item.exactQuote === "string" ? item.exactQuote : "",
+      pageReference: requireString(item.pageReference, "Unpaged"),
       plainEnglishExplanation: requireString(
         item.plainEnglishExplanation,
         "No explanation provided."
+      ),
+      whyItMatters: requireString(
+        item.whyItMatters,
+        requireString(item.plainEnglishExplanation, "No impact note provided.")
       ),
       worstCaseScenario: requireString(
         item.worstCaseScenario,
@@ -468,6 +508,10 @@ function parseAuditReport(
       counterProposalRedline: requireString(
         item.counterProposalRedline,
         "No counter-proposal provided."
+      ),
+      counterProposalSection: requireString(
+        item.counterProposalSection,
+        "See the flagged clause in the contract"
       ),
       negotiationTip: requireString(item.negotiationTip, "No tip provided."),
     };
@@ -489,6 +533,11 @@ function parseAuditReport(
       ),
       topRedFlags: stringArray(data.topRedFlags),
       missingProtections: stringArray(data.missingProtections),
+      extractedInsuranceClause:
+        typeof data.extractedInsuranceClause === "string" &&
+        data.extractedInsuranceClause.trim().length > 0
+          ? data.extractedInsuranceClause
+          : null,
       extractedFullText: requireString(data.extractedFullText, ""),
     }
   );
@@ -549,11 +598,18 @@ function parseDiffReport(
       category: coerceCategory(item.category),
       severity:
         riskScore >= 70 ? "high" : riskScore >= 35 ? "moderate" : "safe",
+      priority:
+        riskScore >= 75 ? "critical" : riskScore >= 35 ? "important" : "consider",
       riskScore,
       exactQuote: typeof item.exactQuote === "string" ? item.exactQuote : "",
+      pageReference: requireString(item.pageReference, "Unpaged"),
       plainEnglishExplanation: requireString(
         item.plainEnglishExplanation,
         "No explanation provided."
+      ),
+      whyItMatters: requireString(
+        item.whyItMatters,
+        requireString(item.plainEnglishExplanation, "No impact note provided.")
       ),
       worstCaseScenario: requireString(
         item.worstCaseScenario,
@@ -562,6 +618,10 @@ function parseDiffReport(
       counterProposalRedline: requireString(
         item.counterProposalRedline,
         "No counter-proposal provided."
+      ),
+      counterProposalSection: requireString(
+        item.counterProposalSection,
+        "See the flagged clause in the contract"
       ),
       negotiationTip: requireString(item.negotiationTip, "No tip provided."),
     };

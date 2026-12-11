@@ -25,9 +25,10 @@ export const GAP_PRIORITY_LABELS: Record<GapPriority, string> = {
 };
 
 export const GAP_VERDICTS = [
-  "SIGNIFICANT GAPS",
+  "STRONG COVERAGE",
   "MODERATE GAPS",
-  "WELL COVERED",
+  "SIGNIFICANT GAPS",
+  "CRITICAL EXPOSURE",
 ] as const;
 
 export type GapVerdict = (typeof GAP_VERDICTS)[number];
