@@ -1,0 +1,15 @@
+export const OMITTED_FROM_AGREEMENT = "OMITTED FROM AGREEMENT";
+
+export const OMITTED_FROM_POLICY = "OMITTED FROM POLICY";
+
+export const REDACTED_ADVERSARIAL_INPUT = "REDACTED — ADVERSARIAL INPUT DETECTED";
+
+const SENTINEL_QUOTES = new Set<string>([
+  OMITTED_FROM_AGREEMENT,
+  OMITTED_FROM_POLICY,
+  REDACTED_ADVERSARIAL_INPUT,
+]);
+
+export function isSentinelQuote(quote: string): boolean {
+  return SENTINEL_QUOTES.has(quote.trim());
+}

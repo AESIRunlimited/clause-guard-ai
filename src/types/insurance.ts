@@ -33,6 +33,16 @@ export const GAP_VERDICTS = [
 
 export type GapVerdict = (typeof GAP_VERDICTS)[number];
 
+export const COVERAGE_STATUS_LABELS = [
+  "Rejected",
+  "Excluded",
+  "Below standard",
+  "High deductible",
+  "Uninsured gap",
+] as const;
+
+export type CoverageStatusLabel = (typeof COVERAGE_STATUS_LABELS)[number];
+
 export interface CoverageAreaScore {
   area: CoverageArea;
   score: number; // 0-100, higher = better coverage
@@ -51,7 +61,7 @@ export interface GapFinding {
   agentQuestion: string;
   industryBenchmark: string; // Typical recommended ranges / industry standards
   isRejectedCoverage: boolean;
-  coverageStatusLabel: string; // e.g. "Excluded", "Rejected", "Capped", "Below standard"
+  coverageStatusLabel: CoverageStatusLabel | string; // Prefer the COVERAGE_STATUS_LABELS enum values
   counterProposal: string;
   counterProposalSection: string; // Policy section / endorsement to amend
 }
@@ -65,6 +75,7 @@ export interface InsuranceGapReport {
   executiveSummary: string;
   coverageScores: CoverageAreaScore[]; // Exactly 3: liability, protections, extras
   rejectedCoverages: string[];
+  missingRecommendedCoverages: string[]; // Major perils/layers omitted entirely (Flood, Earthquake, Umbrella, Scheduled Jewelry, ...)
   extractedFullText: string;
   findings: GapFinding[];
   analyzedAt: string;

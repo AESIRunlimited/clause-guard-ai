@@ -96,6 +96,7 @@ export interface ClauseFinding {
   category: ClauseCategory;
   severity: Severity;
   priority: FindingPriority;
+  isOmission: boolean; // true when the finding flags an absent standard protection ("OMITTED FROM AGREEMENT")
   riskScore: number; // 0-100
   exactQuote: string; // Verbatim substring from extractedFullText
   pageReference: string; // e.g. "Page 2 — Section 11.1(a)" or "Unpaged — Indemnification"

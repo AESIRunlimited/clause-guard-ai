@@ -16,7 +16,7 @@ export const COMPLIANCE_STATUS_LABELS: Record<ComplianceStatus, string> = {
 
 export const COMPLIANCE_WEIGHTS: Record<ComplianceStatus, number> = {
   PASS: 1,
-  WARN_UNVERIFIED: 0.5,
+  WARN_UNVERIFIED: 0.25,
   FAIL_LIMIT_SHORTFALL: 0.25,
   FAIL_MISSING_OR_EXCLUDED: 0,
 };
