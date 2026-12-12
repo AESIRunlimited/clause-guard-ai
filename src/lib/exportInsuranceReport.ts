@@ -83,6 +83,13 @@ export function insuranceReportToMarkdown(report: InsuranceGapReport): string {
     }
   }
 
+  if (report.missingRecommendedCoverages.length > 0) {
+    lines.push("", "## Missing Recommended Coverages", "");
+    for (const coverage of report.missingRecommendedCoverages) {
+      lines.push(`- ${coverage}`);
+    }
+  }
+
   lines.push("", "## Findings (Ranked by Importance)", "");
   for (const priority of ["critical", "important", "consider"] as const) {
     const group = report.findings.filter((f) => f.priority === priority);

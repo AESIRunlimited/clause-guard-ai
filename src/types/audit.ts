@@ -72,26 +72,39 @@ export type ClauseCategory = (typeof CLAUSE_CATEGORIES)[number];
 export type Severity = "high" | "moderate" | "safe";
 
 export type Verdict =
-  | "DO NOT SIGN AS-IS"
-  | "NEGOTIATE BEFORE SIGNING"
-  | "GENERALLY SAFE";
+  | "HIGH RISK — DO NOT SIGN AS-IS"
+  | "MODERATE RISK — NEGOTIATE KEY CLAUSES"
+  | "LOW RISK — STANDARD TERMS";
 
 export const VERDICTS: Verdict[] = [
-  "DO NOT SIGN AS-IS",
-  "NEGOTIATE BEFORE SIGNING",
-  "GENERALLY SAFE",
+  "HIGH RISK — DO NOT SIGN AS-IS",
+  "MODERATE RISK — NEGOTIATE KEY CLAUSES",
+  "LOW RISK — STANDARD TERMS",
 ];
+
+export const FINDING_PRIORITIES = [
+  "critical",
+  "important",
+  "consider",
+] as const;
+
+export type FindingPriority = (typeof FINDING_PRIORITIES)[number];
 
 export interface ClauseFinding {
   id: string;
   clauseTitle: string;
   category: ClauseCategory;
   severity: Severity;
+  priority: FindingPriority;
+  isOmission: boolean; // true when the finding flags an absent standard protection ("OMITTED FROM AGREEMENT")
   riskScore: number; // 0-100
   exactQuote: string; // Verbatim substring from extractedFullText
+  pageReference: string; // e.g. "Page 2 — Section 11.1(a)" or "Unpaged — Indemnification"
   plainEnglishExplanation: string;
+  whyItMatters: string;
   worstCaseScenario: string;
   counterProposalRedline: string;
+  counterProposalSection: string; // Section/heading of THIS document to amend
   negotiationTip: string;
 }
 
@@ -105,6 +118,7 @@ export interface ContractAuditReport {
   executiveSummary: string;
   topRedFlags: string[];
   missingProtections: string[];
+  extractedInsuranceClause: string | null; // Verbatim insurance/indemnity mandate text for crosscheck mode
   extractedFullText: string;
   clauses: ClauseFinding[];
   analyzedAt: string;
